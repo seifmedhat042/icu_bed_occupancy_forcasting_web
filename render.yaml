@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: icu-capacity-intelligence
+    runtime: python
+    autoDeploy: true
+    plan: starter
+    buildCommand: pip install -r backend/requirements.txt && cd frontend && npm install && npm run build
+    startCommand: alembic upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    disk:
+      name: icu-capacity-storage
+      mountPath: /opt/render/project/src/backend/persisted
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.2
+      - key: DATABASE_URL
+        fromDatabase:
+          name: icu-capacity-db
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: CORS_ORIGINS
+        value: https://icu-capacity-intelligence.onrender.com
+      - key: SEED_DATABASE
+        value: "true"
+      - key: PERSISTENT_STORAGE_DIR
+        value: /opt/render/project/src/backend/persisted
+
+databases:
+  - name: icu-capacity-db
+    plan: basic-256mb
+    databaseName: icu_capacity
+    user: icu_app

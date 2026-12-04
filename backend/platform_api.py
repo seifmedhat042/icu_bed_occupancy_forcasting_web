@@ -1,0 +1,733 @@
+from __future__ import annotations
+
+import asyncio
+import csv
+import hashlib
+import io
+import json
+import os
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import jwt
+import numpy as np
+import pandas as pd
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, File, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy.orm import Session
+
+from .database import get_db, SessionLocal
+from .models import (AuditLog, BacktestPrediction, DailyObservation, Dataset, ForecastRun,
+                     ModelRegistry, Notification, RefreshToken, ReportJob, User, utcnow)
+from .security import (ACCESS_MINUTES, SECRET_KEY, create_access_token, decode_access_token,
+                       hash_password, hash_refresh_token, new_refresh_token, token_expiry,
+                       verify_password)
+
+API = APIRouter(prefix="/api/v1")
+STORAGE_ROOT = Path(os.getenv("PERSISTENT_STORAGE_DIR", "/tmp/icu-capacity" if os.getenv("VERCEL") else str(Path(__file__).resolve().parent / "persisted")))
+REPORT_DIR = STORAGE_ROOT / "generated_reports"
+UPLOAD_DIR = STORAGE_ROOT / "uploads"
+REPORT_DIR.mkdir(parents=True, exist_ok=True)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "true" if os.getenv("VERCEL") else "false").lower() == "true"
+
+
+class LoginBody(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+
+class RegisterBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=10, max_length=128)
+
+
+class UserCreateBody(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=160)
+    password: str = Field(min_length=10, max_length=128)
+    role: str = Field(pattern="^(super_admin|staff|user)$")
+
+
+class ForecastBody(BaseModel):
+    origin_date: date
+
+
+class PasswordChangeBody(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=10, max_length=128)
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.connections: dict[int, set[WebSocket]] = {}
+
+    async def connect(self, user_id: int, websocket: WebSocket) -> None:
+        await websocket.accept()
+        self.connections.setdefault(user_id, set()).add(websocket)
+
+    def disconnect(self, user_id: int, websocket: WebSocket) -> None:
+        self.connections.get(user_id, set()).discard(websocket)
+
+    async def send_user(self, user_id: int, payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for socket in self.connections.get(user_id, set()):
+            try:
+                await socket.send_json(payload)
+            except Exception:
+                dead.append(socket)
+        for socket in dead:
+            self.disconnect(user_id, socket)
+
+    async def send_user_sync_compatible(self, user_id: int, payload: dict[str, Any]) -> None:
+        await self.send_user(user_id, payload)
+
+
+manager = ConnectionManager()
+
+
+def _audit(db: Session, user_id: int | None, action: str, entity_type: str,
+           entity_id: str | None = None, details: dict[str, Any] | None = None,
+           ip: str | None = None) -> None:
+    db.add(AuditLog(user_id=user_id, action=action, entity_type=entity_type,
+                    entity_id=entity_id, details=json.dumps(details or {}, default=str), ip_address=ip))
+
+
+def _cookie_options() -> dict[str, Any]:
+    return {"httponly": True, "secure": COOKIE_SECURE, "samesite": "lax", "path": "/"}
+
+
+def _set_auth_cookies(response: Response, access: str, refresh: str) -> None:
+    response.set_cookie("icu_access", access, max_age=ACCESS_MINUTES * 60, **_cookie_options())
+    response.set_cookie("icu_refresh", refresh, max_age=7 * 24 * 60 * 60, **_cookie_options())
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    response.delete_cookie("icu_access", path="/")
+    response.delete_cookie("icu_refresh", path="/")
+
+
+def current_user(request: Request, db: Session = Depends(get_db),
+                 icu_access: str | None = Cookie(default=None)) -> User:
+    token = icu_access
+    if not token:
+        auth = request.headers.get("Authorization", "")
+        if auth.lower().startswith("bearer "):
+            token = auth.split(" ", 1)[1]
+    if not token:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    try:
+        payload = decode_access_token(token)
+        if payload.get("type") != "access":
+            raise ValueError("Wrong token type")
+        user_id = int(payload["sub"])
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    user = db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="Account is unavailable.")
+    return user
+
+
+def require_roles(*roles: str):
+    def checker(user: User = Depends(current_user)) -> User:
+        if user.role not in roles:
+            raise HTTPException(status_code=403, detail="Your account role cannot perform this action.")
+        return user
+    return checker
+
+
+def add_notification(db: Session, user_id: int, title: str, message: str, kind: str = "info") -> Notification:
+    item = Notification(user_id=user_id, title=title, message=message, kind=kind)
+    db.add(item)
+    db.flush()
+    return item
+
+
+def notification_payload(item: Notification) -> dict[str, Any]:
+    return {"id": item.id, "title": item.title, "message": item.message, "kind": item.kind,
+            "is_read": item.is_read, "created_at": item.created_at.isoformat()}
+
+
+def _feature_row(db: Session, observation: DailyObservation, dataset: Dataset, feature_columns: list[str]) -> pd.DataFrame:
+    def exact_lag(days: int) -> float | None:
+        lag_day = observation.observed_on - timedelta(days=days)
+        previous = db.scalar(select(DailyObservation).where(
+            DailyObservation.dataset_id == dataset.id,
+            DailyObservation.state == observation.state,
+            DailyObservation.observed_on == lag_day,
+        ))
+        return previous.adult_icu_utilization if previous else np.nan
+
+    weekday = observation.observed_on.weekday()
+    values: dict[str, Any] = {
+        "critical_staffing_shortage_today_yes": observation.critical_staffing_shortage_yes,
+        "previous_day_admission_adult_covid_confirmed": observation.previous_day_admission_adult_covid_confirmed,
+        "staffed_icu_adult_patients_confirmed_covid": observation.staffed_icu_adult_patients_confirmed_covid,
+        "total_staffed_adult_icu_beds": observation.total_staffed_adult_icu_beds,
+        "inpatient_beds_used_covid": observation.inpatient_beds_used_covid,
+        "inpatient_beds_used": observation.inpatient_beds_used,
+        "inpatient_beds": observation.inpatient_beds,
+        "adult_icu_bed_utilization_coverage": observation.utilization_coverage,
+        "icu_utilization_at_origin": observation.adult_icu_utilization,
+        "month": observation.observed_on.month,
+        "day_of_week": weekday,
+        "day_of_year": observation.observed_on.timetuple().tm_yday,
+        "is_weekend": int(weekday >= 5),
+        "adult_covid_icu_patients_per_staffed_bed": (
+            observation.staffed_icu_adult_patients_confirmed_covid / observation.total_staffed_adult_icu_beds
+            if observation.staffed_icu_adult_patients_confirmed_covid is not None and observation.total_staffed_adult_icu_beds
+            else np.nan
+        ),
+        "overall_inpatient_bed_occupancy_ratio": (
+            observation.inpatient_beds_used / observation.inpatient_beds
+            if observation.inpatient_beds_used is not None and observation.inpatient_beds
+            else np.nan
+        ),
+        "icu_utilization_lag_1d": exact_lag(1),
+        "icu_utilization_lag_7d": exact_lag(7),
+        "icu_utilization_lag_14d": exact_lag(14),
+    }
+    return pd.DataFrame([{name: values.get(name, np.nan) for name in feature_columns}])
+
+
+def _planning_band(rate: float) -> str:
+    if rate < 0.85: return "Within example planning band"
+    if rate < 0.90: return "Potentially elevated pressure"
+    if rate < 0.95: return "Investigate possible capacity pressure"
+    return "High modeled capacity pressure"
+
+
+def _forecast_from_db(db: Session, origin: date, model, model_meta: dict[str, Any]) -> dict[str, Any]:
+    dataset = db.scalar(select(Dataset).where(Dataset.state == model_meta.get("selected_state", "TX"),
+                                                Dataset.name == "HHS Texas daily ICU series"))
+    if not dataset:
+        dataset = db.scalar(select(Dataset).where(Dataset.state == model_meta.get("selected_state", "TX")).order_by(Dataset.id))
+    if not dataset:
+        raise HTTPException(status_code=503, detail="No dataset is seeded. Run the database seed command.")
+    min_date = date.fromisoformat(model_meta["test_period"].split(" to ")[0])
+    max_date = dataset.end_date
+    if origin < min_date or origin > max_date:
+        raise HTTPException(status_code=422, detail=f"Choose a forecast origin from {min_date.isoformat()} to {max_date.isoformat()}.")
+    observation = db.scalar(select(DailyObservation).where(
+        DailyObservation.dataset_id == dataset.id,
+        DailyObservation.state == dataset.state,
+        DailyObservation.observed_on == origin,
+    ))
+    if not observation:
+        raise HTTPException(status_code=404, detail="No observation exists for the selected date.")
+    features = _feature_row(db, observation, dataset, model_meta["feature_columns"])
+    prediction = float(np.asarray(model.predict(features), dtype=float).reshape(-1)[0])
+    target_date = origin + timedelta(days=int(model_meta.get("forecast_horizon_days", 7)))
+    actual_row = db.scalar(select(DailyObservation).where(
+        DailyObservation.dataset_id == dataset.id,
+        DailyObservation.state == dataset.state,
+        DailyObservation.observed_on == target_date,
+    ))
+    actual = float(actual_row.adult_icu_utilization) if actual_row else None
+    beds = observation.total_staffed_adult_icu_beds
+    naive = float(observation.adult_icu_utilization)
+    return {
+        "origin_date": origin.isoformat(), "target_date": target_date.isoformat(),
+        "horizon_days": int(model_meta.get("forecast_horizon_days", 7)),
+        "model": "Ridge Regression (default)", "prediction": prediction, "prediction_pct": prediction * 100,
+        "naive_prediction": naive, "naive_prediction_pct": naive * 100,
+        "origin_utilization": naive, "origin_utilization_pct": naive * 100,
+        "actual": actual, "actual_pct": actual * 100 if actual is not None else None,
+        "absolute_error_pp": abs(actual - prediction) * 100 if actual is not None else None,
+        "naive_absolute_error_pp": abs(actual - naive) * 100 if actual is not None else None,
+        "staffed_beds_at_origin": beds,
+        "illustrative_occupied_beds": prediction * beds if beds is not None else None,
+        "coverage_hospitals": observation.utilization_coverage,
+        "planning_band": _planning_band(prediction), "is_historical_replay": actual is not None,
+        "source_last_observation_date": max_date.isoformat() if max_date else None,
+        "note": "Historical backtest replay; observed target is available." if actual is not None else "The +7-day target is outside the archived data.",
+        "clinical_warning": "Example planning bands only. Not a validated clinical alert or bed-allocation instruction.",
+        "dataset_id": dataset.id,
+    }
+
+
+@API.post("/auth/login")
+def login(payload: LoginBody, response: Response, request: Request, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower()))
+    if not user or not verify_password(payload.password, user.password_hash) or not user.is_active:
+        _audit(db, user.id if user else None, "login_failed", "user", str(user.id) if user else None, ip=request.client.host if request.client else None)
+        db.commit()
+        raise HTTPException(status_code=401, detail="Incorrect email or password.")
+    refresh = new_refresh_token()
+    db.add(RefreshToken(user_id=user.id, token_hash=hash_refresh_token(refresh), expires_at=token_expiry()))
+    _audit(db, user.id, "login", "user", str(user.id), ip=request.client.host if request.client else None)
+    db.commit()
+    access = create_access_token(user.id, user.role)
+    _set_auth_cookies(response, access, refresh)
+    return {"user": user_payload(user), "message": "Signed in successfully."}
+
+
+def user_payload(user: User) -> dict[str, Any]:
+    return {"id": user.id, "email": user.email, "full_name": user.full_name, "role": user.role}
+
+
+@API.post("/auth/register", status_code=201)
+def register(payload: RegisterBody, response: Response, request: Request, db: Session = Depends(get_db)):
+    existing = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower()))
+    if existing:
+        raise HTTPException(status_code=409, detail="Email already exists.")
+    user = User(email=payload.email.lower(), full_name=payload.full_name.strip(),
+                password_hash=hash_password(payload.password), role="user", is_active=True)
+    db.add(user)
+    db.flush()
+    refresh = new_refresh_token()
+    db.add(RefreshToken(user_id=user.id, token_hash=hash_refresh_token(refresh), expires_at=token_expiry()))
+    _audit(db, user.id, "self_registered", "user", str(user.id),
+           {"role": "user"}, request.client.host if request.client else None)
+    db.commit()
+    _set_auth_cookies(response, create_access_token(user.id, user.role), refresh)
+    return {"user": user_payload(user), "message": "Account created successfully."}
+
+
+@API.post("/auth/refresh")
+def refresh_session(response: Response, icu_refresh: str | None = Cookie(default=None), db: Session = Depends(get_db)):
+    if not icu_refresh:
+        raise HTTPException(status_code=401, detail="Refresh session is missing.")
+    token_hash = hash_refresh_token(icu_refresh)
+    record = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
+    now = utcnow()
+    expiry = record.expires_at if record else None
+    if expiry and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    if not record or record.revoked_at or not expiry or expiry <= now or not record.user.is_active:
+        _clear_auth_cookies(response)
+        raise HTTPException(status_code=401, detail="Refresh session expired. Sign in again.")
+    record.revoked_at = now
+    replacement = new_refresh_token()
+    db.add(RefreshToken(user_id=record.user_id, token_hash=hash_refresh_token(replacement), expires_at=token_expiry()))
+    access = create_access_token(record.user.id, record.user.role)
+    db.commit()
+    _set_auth_cookies(response, access, replacement)
+    return {"user": user_payload(record.user), "message": "Session renewed."}
+
+
+@API.post("/auth/logout")
+def logout(response: Response, icu_refresh: str | None = Cookie(default=None), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if icu_refresh:
+        record = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(icu_refresh)))
+        if record and not record.revoked_at:
+            record.revoked_at = utcnow()
+    _audit(db, user.id, "logout", "user", str(user.id))
+    db.commit()
+    _clear_auth_cookies(response)
+    return {"message": "Signed out."}
+
+
+@API.get("/auth/me")
+def me(user: User = Depends(current_user)):
+    return {"user": user_payload(user)}
+
+
+@API.post("/auth/change-password")
+def change_password(payload: PasswordChangeBody, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+    user.password_hash = hash_password(payload.new_password)
+    for token in user.refresh_tokens:
+        token.revoked_at = utcnow()
+    _audit(db, user.id, "password_changed", "user", str(user.id))
+    db.commit()
+    return {"message": "Password updated. Please sign in again on other devices."}
+
+
+@API.get("/health")
+def health(db: Session = Depends(get_db)):
+    try:
+        db.execute(select(func.count(User.id))).scalar_one()
+        return {"status": "ok", "database": "connected", "api_version": "v1"}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database health check failed.") from exc
+
+
+@API.get("/dashboard")
+def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    dataset = db.scalar(select(Dataset).where(Dataset.state == "TX").order_by(Dataset.id))
+    if not dataset:
+        raise HTTPException(status_code=503, detail="Dataset not seeded.")
+    obs = db.scalars(select(DailyObservation).where(DailyObservation.dataset_id == dataset.id).order_by(DailyObservation.observed_on)).all()
+    history = [{
+        "date": o.observed_on.isoformat(),
+        "utilization_pct": o.adult_icu_utilization * 100,
+        "coverage": o.utilization_coverage,
+        "staffed_beds": o.total_staffed_adult_icu_beds,
+        "covid_icu_patients": o.staffed_icu_adult_patients_confirmed_covid,
+        "inpatient_beds_used": o.inpatient_beds_used,
+    } for o in obs]
+    backtests = db.scalars(select(BacktestPrediction).order_by(BacktestPrediction.target_date)).all()
+    test_rows = [{"origin_date": b.origin_date.isoformat(), "target_date": b.target_date.isoformat(),
+                  "actual_pct": b.actual_utilization * 100, "ridge_pct": b.predicted_utilization * 100,
+                  "naive_pct": b.naive_utilization * 100, "abs_error_pp": b.absolute_error_pp} for b in backtests]
+    registered = db.scalars(select(ModelRegistry).order_by(ModelRegistry.id)).all()
+    comparison = [{"model": m.name, "family": m.family, "version": m.version, "cv_mae_pp": m.cv_mae_pp,
+                   "cv_std_pp": m.cv_std_pp, "cv_rmse_pp": m.cv_rmse_pp, "cv_r2": m.cv_r2} for m in registered]
+    validation = [{"model": m.name, "cv_mae_pp": m.cv_mae_pp, "cv_std_pp": m.cv_std_pp,
+                   "cv_rmse_pp": m.cv_rmse_pp, "cv_r2": m.cv_r2, "is_reference": "naive" in m.name.lower()}
+                  for m in registered if m.cv_mae_pp is not None]
+    from . import main as main_module
+    selected_model = db.scalar(select(ModelRegistry).where(ModelRegistry.is_selected.is_(True)))
+    if not selected_model:
+        raise HTTPException(status_code=503, detail="Model registry is not seeded.")
+    meta = json.loads(selected_model.metadata_json or "{}")
+    metrics = json.loads(selected_model.test_metrics_json or "{}")
+    weights = main_module.ridge_feature_weights()
+    test_start = date.fromisoformat(meta["test_period"].split(" to ")[0])
+    return {
+        "overview": {"project": meta["project"], "state": "TX", "raw_rows": dataset.source_records,
+                     "states": dataset.state_count, "texas_observations": len(obs),
+                     "start_date": dataset.start_date.isoformat(), "last_observation_date": dataset.end_date.isoformat(),
+                     "test_start_date": test_start.isoformat(), "forecast_horizon_days": 7,
+                     "test_samples": len(backtests), "model_name": meta["selected_algorithm"], "model_version": meta["selected_version"]},
+        "metrics": metrics,
+        "cv": {"ridge_mae_pp": meta["selected_cv_mae"] * 100, "ridge_std_pp": meta["selected_cv_std_mae"] * 100,
+               "naive_mae_pp": meta["naive_reference_cv_mae"] * 100, "method": meta["cv_strategy"],
+               "train_period": meta["train_period"], "test_period": meta["test_period"]},
+        "history": history, "test_predictions": test_rows, "model_comparison": comparison,
+        "validation_benchmark": validation, "feature_weights": weights,
+        "threshold_audit": {"threshold_pct": metrics["alert_threshold"] * 100,
+                            "recall": metrics["threshold_recall"], "false_alert_rate": metrics["false_alert_rate"]},
+        "disclaimer": meta["academic_disclaimer"], "signed_in_as": user_payload(user),
+    }
+
+
+@API.get("/forecast/latest")
+def latest_forecast(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    from . import main as main_module
+    dataset = db.scalar(select(Dataset).where(Dataset.state == "TX").order_by(Dataset.id))
+    if not dataset or not dataset.end_date:
+        raise HTTPException(status_code=503, detail="No Texas dataset available.")
+    model_row = db.scalar(select(ModelRegistry).where(ModelRegistry.is_selected.is_(True)))
+    meta = json.loads(model_row.metadata_json or "{}") if model_row else {}
+    return _forecast_from_db(db, dataset.end_date, main_module.MODEL, meta)
+
+
+@API.post("/forecast")
+async def create_forecast(payload: ForecastBody, request: Request, background_tasks: BackgroundTasks,
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from . import main as main_module
+    model_row = db.scalar(select(ModelRegistry).where(ModelRegistry.is_selected.is_(True)))
+    meta = json.loads(model_row.metadata_json or "{}") if model_row else {}
+    result = _forecast_from_db(db, payload.origin_date, main_module.MODEL, meta)
+    dataset_id = int(result.pop("dataset_id"))
+    model_row = db.scalar(select(ModelRegistry).where(ModelRegistry.is_selected.is_(True)))
+    if not model_row:
+        raise HTTPException(status_code=503, detail="Selected model is not registered in the database.")
+    run = ForecastRun(user_id=user.id, model_id=model_row.id, dataset_id=dataset_id,
+                      origin_date=payload.origin_date, target_date=date.fromisoformat(result["target_date"]),
+                      ridge_prediction=result["prediction"], naive_prediction=result["naive_prediction"],
+                      actual_value=result["actual"], staffed_beds=result["staffed_beds_at_origin"],
+                      planning_band=result["planning_band"])
+    db.add(run)
+    db.flush()
+    note = add_notification(db, user.id, "Forecast completed", f"Your +7-day forecast for {result['target_date']} is ready.", "success")
+    _audit(db, user.id, "forecast_created", "forecast_run", str(run.id), {"origin_date": result["origin_date"], "target_date": result["target_date"]}, request.client.host if request.client else None)
+    db.commit()
+    result.update({"run_id": run.id, "created_at": run.created_at.isoformat()})
+    background_tasks.add_task(_notify_after_response, user.id, notification_payload(note))
+    return result
+
+
+async def _notify_after_response(user_id: int, payload: dict[str, Any]) -> None:
+    await manager.send_user(user_id, {"type": "notification", "data": payload})
+
+
+@API.get("/forecast/runs")
+def list_forecast_runs(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
+                       planning_band: str | None = None, from_date: date | None = None, to_date: date | None = None,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(ForecastRun).order_by(desc(ForecastRun.created_at))
+    if user.role == "user":
+        query = query.where(ForecastRun.user_id == user.id)
+    if planning_band:
+        query = query.where(ForecastRun.planning_band == planning_band)
+    if from_date:
+        query = query.where(ForecastRun.origin_date >= from_date)
+    if to_date:
+        query = query.where(ForecastRun.origin_date <= to_date)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [{"id": r.id, "origin_date": r.origin_date.isoformat(), "target_date": r.target_date.isoformat(),
+                        "ridge_prediction": r.ridge_prediction, "naive_prediction": r.naive_prediction,
+                        "ridge_prediction_pct": r.ridge_prediction * 100, "naive_prediction_pct": r.naive_prediction * 100,
+                        "actual_pct": r.actual_value * 100 if r.actual_value is not None else None,
+                        "planning_band": r.planning_band, "created_at": r.created_at.isoformat(),
+                        "created_by": r.user.full_name} for r in rows],
+            "page": page, "page_size": page_size, "total": total, "pages": (total + page_size - 1) // page_size}
+
+
+@API.get("/model-comparison")
+def model_comparison(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    models = db.scalars(select(ModelRegistry).order_by(ModelRegistry.id)).all()
+    selected = db.scalar(select(ModelRegistry).where(ModelRegistry.is_selected.is_(True)))
+    test_metrics = json.loads(selected.test_metrics_json or "{}") if selected else {}
+    return {"models": [{"model": m.name, "family": m.family, "version": m.version,
+                         "cv_mae_pp": m.cv_mae_pp, "cv_std_pp": m.cv_std_pp, "cv_rmse_pp": m.cv_rmse_pp,
+                         "cv_r2": m.cv_r2, "test_mae_pp": m.test_mae_pp, "test_rmse_pp": m.test_rmse_pp,
+                         "test_r2": m.test_r2, "is_selected": m.is_selected} for m in models],
+            "test_metrics": test_metrics}
+
+
+@API.get("/observations")
+def observations(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+                from_date: date | None = None, to_date: date | None = None,
+                min_utilization: float | None = Query(None, ge=0, le=1), max_utilization: float | None = Query(None, ge=0, le=1),
+                state: str = "TX", db: Session = Depends(get_db), user: User = Depends(current_user)):
+    query = select(DailyObservation).where(DailyObservation.state == state.upper())
+    if from_date: query = query.where(DailyObservation.observed_on >= from_date)
+    if to_date: query = query.where(DailyObservation.observed_on <= to_date)
+    if min_utilization is not None: query = query.where(DailyObservation.adult_icu_utilization >= min_utilization)
+    if max_utilization is not None: query = query.where(DailyObservation.adult_icu_utilization <= max_utilization)
+    query = query.order_by(DailyObservation.observed_on)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [{"date": r.observed_on.isoformat(), "state": r.state,
+                        "utilization_pct": r.adult_icu_utilization * 100,
+                        "coverage": r.utilization_coverage, "staffed_beds": r.total_staffed_adult_icu_beds,
+                        "covid_icu_patients": r.staffed_icu_adult_patients_confirmed_covid,
+                        "inpatient_beds_used": r.inpatient_beds_used} for r in rows],
+            "page": page, "page_size": page_size, "total": total, "pages": (total + page_size - 1) // page_size}
+
+
+@API.get("/notifications")
+def notifications(page: int = Query(1, ge=1), page_size: int = Query(15, ge=1, le=100),
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(Notification).where(Notification.user_id == user.id).order_by(desc(Notification.created_at))
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    unread = db.scalar(select(func.count(Notification.id)).where(Notification.user_id == user.id, Notification.is_read.is_(False))) or 0
+    return {"items": [notification_payload(n) for n in rows], "total": total, "unread": unread, "page": page, "page_size": page_size}
+
+
+@API.post("/notifications/{notification_id}/read")
+def mark_notification_read(notification_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    item = db.scalar(select(Notification).where(Notification.id == notification_id, Notification.user_id == user.id))
+    if not item: raise HTTPException(status_code=404, detail="Notification not found.")
+    item.is_read = True
+    db.commit()
+    return notification_payload(item)
+
+
+@API.websocket("/ws/notifications")
+async def notification_socket(websocket: WebSocket, token: str | None = Query(None)):
+    try:
+        token = token or websocket.cookies.get("icu_access")
+        if not token: raise ValueError("Missing cookie")
+        payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
+        user_id = int(payload["sub"])
+        if payload.get("type") != "access": raise ValueError("Wrong token type")
+    except Exception:
+        await websocket.close(code=1008)
+        return
+    await manager.connect(user_id, websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        manager.disconnect(user_id, websocket)
+
+
+@API.post("/reports")
+def create_report(background_tasks: BackgroundTasks, user: User = Depends(require_roles("super_admin", "staff")),
+                  db: Session = Depends(get_db)):
+    job = ReportJob(user_id=user.id, status="queued", report_type="forecast_history")
+    db.add(job)
+    db.flush()
+    _audit(db, user.id, "report_requested", "report_job", str(job.id))
+    db.commit()
+    background_tasks.add_task(generate_report_job, job.id)
+    return {"id": job.id, "status": job.status, "message": "Report generation was queued."}
+
+
+def generate_report_job(job_id: int) -> None:
+    db = SessionLocal()
+    try:
+        job = db.get(ReportJob, job_id)
+        if not job: return
+        job.status = "running"
+        db.commit()
+        rows = db.scalars(select(ForecastRun).order_by(ForecastRun.created_at)).all()
+        buffer = io.StringIO(newline="")
+        writer = csv.writer(buffer)
+        writer.writerow(["run_id", "user_id", "origin_date", "target_date", "ridge_prediction", "naive_prediction", "actual", "planning_band", "created_at"])
+        for r in rows:
+            writer.writerow([r.id, r.user_id, r.origin_date, r.target_date, r.ridge_prediction, r.naive_prediction, r.actual_value, r.planning_band, r.created_at])
+        job.report_content = "\ufeff" + buffer.getvalue()
+        job.file_path = None
+        job.status = "completed"
+        job.completed_at = utcnow()
+        note = add_notification(db, job.user_id, "Report ready", f"Report #{job.id} has been generated and is ready to download.", "success")
+        _audit(db, job.user_id, "report_completed", "report_job", str(job.id), {"storage": "database"})
+        db.commit()
+        try:
+            asyncio.run(manager.send_user(job.user_id, {"type": "notification", "data": notification_payload(note)}))
+        except RuntimeError:
+            pass
+    except Exception as exc:
+        db.rollback()
+        job = db.get(ReportJob, job_id)
+        if job:
+            job.status = "failed"
+            job.error_message = str(exc)[:1000]
+            job.completed_at = utcnow()
+            db.commit()
+    finally:
+        db.close()
+
+
+@API.get("/reports")
+def list_reports(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50),
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(ReportJob).order_by(desc(ReportJob.created_at))
+    if user.role == "user": query = query.where(ReportJob.user_id == user.id)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [{"id": r.id, "status": r.status, "report_type": r.report_type,
+                        "created_at": r.created_at.isoformat(), "completed_at": r.completed_at.isoformat() if r.completed_at else None,
+                        "error_message": r.error_message, "download_url": f"/api/v1/reports/{r.id}/download" if r.status == "completed" else None}
+                       for r in rows], "page": page, "page_size": page_size, "total": total}
+
+
+@API.get("/reports/{report_id}/download")
+def download_report(report_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    job = db.get(ReportJob, report_id)
+    if not job or (user.role == "user" and job.user_id != user.id): raise HTTPException(status_code=404, detail="Report not found.")
+    if job.status != "completed" or job.report_content is None:
+        raise HTTPException(status_code=409, detail="Report is not ready yet.")
+    filename = f"icu_forecast_report_{job.id}.csv"
+    return StreamingResponse(
+        iter([job.report_content]), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@API.post("/datasets/upload")
+async def upload_dataset(file: UploadFile = File(...), user: User = Depends(require_roles("super_admin", "staff")),
+                         db: Session = Depends(get_db)):
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=415, detail="Upload a CSV file.")
+    raw = await file.read()
+    max_upload_bytes = 4 * 1024 * 1024 if os.getenv("VERCEL") else 25 * 1024 * 1024
+    if len(raw) > max_upload_bytes:
+        limit_mb = max_upload_bytes // (1024 * 1024)
+        raise HTTPException(status_code=413, detail=f"CSV must be {limit_mb} MB or smaller on this deployment.")
+    try:
+        frame = pd.read_csv(io.BytesIO(raw))
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"CSV could not be parsed: {exc}")
+    required = {"state", "date", "adult_icu_bed_utilization"}
+    if not required.issubset(set(frame.columns)):
+        raise HTTPException(status_code=422, detail=f"CSV must include: {', '.join(sorted(required))}.")
+    frame["state"] = frame["state"].astype(str).str.strip().str.upper()
+    frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.date
+    frame["adult_icu_bed_utilization"] = pd.to_numeric(frame["adult_icu_bed_utilization"], errors="coerce")
+    frame = frame.dropna(subset=["state", "date", "adult_icu_bed_utilization"])
+    frame = frame[frame["adult_icu_bed_utilization"].between(0, 1)]
+    if frame.empty: raise HTTPException(status_code=422, detail="No valid observations remain after validation.")
+    # The validated records are persisted in PostgreSQL below. Do not write uploads
+    # to the serverless function filesystem, which is ephemeral/read-only in production.
+    states = sorted(frame["state"].unique())
+    state_code = states[0] if len(states) == 1 else "MULTI"
+    ds = Dataset(name=Path(file.filename).name, source="User CSV upload", state=state_code,
+                 description=f"Validated CSV upload; {len(frame)} valid rows; {len(states)} state codes.",
+                 observation_count=int(len(frame)), start_date=frame["date"].min(), end_date=frame["date"].max(), uploaded_by_id=user.id)
+    db.add(ds)
+    db.flush()
+    value_columns = {
+        "utilization_coverage": "adult_icu_bed_utilization_coverage",
+        "critical_staffing_shortage_yes": "critical_staffing_shortage_today_yes",
+        "previous_day_admission_adult_covid_confirmed": "previous_day_admission_adult_covid_confirmed",
+        "staffed_icu_adult_patients_confirmed_covid": "staffed_icu_adult_patients_confirmed_covid",
+        "total_staffed_adult_icu_beds": "total_staffed_adult_icu_beds",
+        "inpatient_beds_used_covid": "inpatient_beds_used_covid",
+        "inpatient_beds_used": "inpatient_beds_used", "inpatient_beds": "inpatient_beds",
+    }
+    rows = []
+    for item in frame.to_dict(orient="records"):
+        vals = {dest: pd.to_numeric(item.get(src), errors="coerce") if src in frame.columns else None for dest, src in value_columns.items()}
+        rows.append(DailyObservation(dataset_id=ds.id, state=str(item["state"]), observed_on=item["date"],
+                                     adult_icu_utilization=float(item["adult_icu_bed_utilization"]), **vals))
+    db.add_all(rows)
+    _audit(db, user.id, "dataset_uploaded", "dataset", str(ds.id), {"filename": file.filename, "rows": len(rows)})
+    db.commit()
+    note = add_notification(db, user.id, "Dataset uploaded", f"{len(rows):,} valid daily records were imported.", "success")
+    db.commit()
+    return {"dataset_id": ds.id, "filename": file.filename, "state": state_code,
+            "valid_rows": len(rows), "start_date": ds.start_date.isoformat(), "end_date": ds.end_date.isoformat(),
+            "notification": notification_payload(note)}
+
+
+@API.get("/datasets")
+def list_datasets(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=50),
+                 user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(Dataset).order_by(desc(Dataset.created_at))
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [{"id": d.id, "name": d.name, "source": d.source, "state": d.state,
+                        "observation_count": d.observation_count, "start_date": d.start_date.isoformat() if d.start_date else None,
+                        "end_date": d.end_date.isoformat() if d.end_date else None, "created_at": d.created_at.isoformat()}
+                       for d in rows], "page": page, "page_size": page_size, "total": total}
+
+
+@API.get("/admin/users")
+def admin_users(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+               user: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
+    query = select(User).order_by(User.id)
+    total = db.scalar(select(func.count(User.id))) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [user_payload(x) | {"is_active": x.is_active, "created_at": x.created_at.isoformat()} for x in rows], "page": page, "page_size": page_size, "total": total}
+
+
+@API.post("/admin/users", status_code=201)
+def create_user(payload: UserCreateBody, request: Request, user: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
+    existing = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower()))
+    if existing: raise HTTPException(status_code=409, detail="Email already exists.")
+    item = User(email=payload.email.lower(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), role=payload.role)
+    db.add(item)
+    db.flush()
+    _audit(db, user.id, "user_created", "user", str(item.id), {"role": item.role}, request.client.host if request.client else None)
+    db.commit()
+    return user_payload(item)
+
+
+@API.get("/admin/audit-logs")
+def audit_logs(page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=100),
+               user: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
+    query = select(AuditLog).order_by(desc(AuditLog.created_at))
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    return {"items": [{"id": x.id, "user_id": x.user_id, "action": x.action, "entity_type": x.entity_type,
+                        "entity_id": x.entity_id, "details": x.details, "ip_address": x.ip_address,
+                        "created_at": x.created_at.isoformat()} for x in rows], "page": page, "page_size": page_size, "total": total}
+
+
+@API.get("/exports/texas-history.csv")
+def export_texas_history(db: Session = Depends(get_db), user: User = Depends(require_roles("super_admin", "staff"))):
+    dataset = db.scalar(select(Dataset).where(Dataset.state == "TX").order_by(Dataset.id))
+    rows = db.scalars(select(DailyObservation).where(DailyObservation.dataset_id == dataset.id).order_by(DailyObservation.observed_on)).all()
+    buff = io.StringIO()
+    writer = csv.writer(buff)
+    writer.writerow(["date", "state", "adult_icu_bed_utilization", "adult_icu_bed_utilization_coverage", "total_staffed_adult_icu_beds", "staffed_icu_adult_patients_confirmed_covid", "inpatient_beds_used", "inpatient_beds"])
+    for r in rows:
+        writer.writerow([r.observed_on, r.state, r.adult_icu_utilization, r.utilization_coverage, r.total_staffed_adult_icu_beds, r.staffed_icu_adult_patients_confirmed_covid, r.inpatient_beds_used, r.inpatient_beds])
+    return StreamingResponse(iter([buff.getvalue()]), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="texas_icu_history.csv"'})
+
+
+@API.get("/exports/test-predictions.csv")
+def export_test_predictions(db: Session = Depends(get_db), user: User = Depends(require_roles("super_admin", "staff"))):
+    rows = db.scalars(select(BacktestPrediction).order_by(BacktestPrediction.origin_date)).all()
+    buff = io.StringIO()
+    writer = csv.writer(buff)
+    writer.writerow(["forecast_origin_date", "forecast_target_date", "actual_utilization", "predicted_utilization", "naive_reference_utilization", "abs_error_pp"])
+    for r in rows:
+        writer.writerow([r.origin_date, r.target_date, r.actual_utilization, r.predicted_utilization, r.naive_utilization, r.absolute_error_pp])
+    return StreamingResponse(iter([buff.getvalue()]), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="icu_test_predictions.csv"'})

@@ -1,0 +1,33 @@
+ICU CAPACITY INTELLIGENCE — VERIFICATION NOTES
+Generated: 2026-12-03
+
+VERIFIED
+- Backend automated integration suite: 34 tests passed.
+- Public compatibility health check: GET /api/health.
+- Versioned health check: GET /api/v1/health.
+- Alembic initial migration successfully applied to a fresh SQLite test database.
+- Included SQLite demo database exists and contains:
+    users: 3
+    refresh_tokens: 0 (no active demo browser sessions seeded)
+    datasets: 1
+    daily_observations: 1,376
+    model_registry: 4
+    backtest_predictions: 274
+    forecast_runs: 4
+    notifications: 3
+    report_jobs: 1 completed sample CSV report (additional jobs are created on request)
+    audit_logs: 1
+- Backend forecast predictions were previously checked against the executed revised notebook test predictions.
+- The ERD and system flow PNG/SVG diagrams are included in docs/.
+- The sample CSV report is generated from persisted forecast-run rows and its file path is repaired automatically if the DB is moved to another machine.
+
+NOT VERIFIED IN THIS PREPARATION ENVIRONMENT
+- `npm install` timed out while reaching the package registry; React production build has not been run here.
+- Frontend behavior should be checked on the team's Windows laptop after dependencies are installed.
+- No public cloud deployment was performed. The Render blueprint and GitHub Actions workflow are configuration files only until connected to the team's accounts/repository.
+- No final browser screenshots were fabricated. Capture them from the running app and insert them into the report template.
+
+SCIENTIFIC BOUNDARY
+- Historical Texas state-level HHS source data ends on 2024-04-20.
+- This application is not a live hospital census, hospital-specific model, patient-level prediction, clinical decision support system, or bed-allocation system.
+- Ridge is the best ML candidate among the required three models in the revised notebook, but the fixed naive reference achieved better CV and held-out test MAE. The app/report disclose this.

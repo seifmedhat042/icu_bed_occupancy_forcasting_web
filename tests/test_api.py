@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from tempfile import gettempdir
+
+TEST_DB = Path(gettempdir()) / f"icu_capacity_test_{os.getpid()}.db"
+os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
+os.environ["JWT_SECRET_KEY"] = "test-secret-for-icu-capacity-project-only"
+os.environ["COOKIE_SECURE"] = "false"
+os.environ["TESTING"] = "true"
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, func
+
+from backend.main import app
+from backend.database import SessionLocal
+from backend.models import User, Dataset, DailyObservation, ForecastRun, Notification, ReportJob
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def sign_in(client: TestClient, role: str = "admin") -> TestClient:
+    data = {
+        "admin": ("admin@icuinsight.com", "Admin@ICU2026!"),
+        "staff": ("staff@icuinsight.com", "Staff@ICU2026!"),
+        "user": ("user@icuinsight.com", "User@ICU2026!"),
+    }
+    email, password = data[role]
+    response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return client
+
+
+def test_01_health_is_public_and_database_connected(client):
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    assert response.json()["database"] == "connected"
+
+
+def test_02_spec_health_alias_is_public_and_database_connected(client):
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["database"] == "connected"
+
+
+def test_03_me_requires_authentication(client):
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_04_invalid_login_is_rejected(client):
+    response = client.post("/api/v1/auth/login", json={"email": "admin@icuinsight.com", "password": "wrong-password"})
+    assert response.status_code == 401
+
+
+def test_05_super_admin_can_login(client):
+    sign_in(client, "admin")
+    assert client.get("/api/v1/auth/me").json()["user"]["role"] == "super_admin"
+
+
+def test_06_staff_can_login(client):
+    sign_in(client, "staff")
+    assert client.get("/api/v1/auth/me").json()["user"]["role"] == "staff"
+
+
+def test_07_standard_user_can_login(client):
+    sign_in(client, "user")
+    assert client.get("/api/v1/auth/me").json()["user"]["role"] == "user"
+
+
+def test_08_dashboard_is_protected(client):
+    assert client.get("/api/v1/dashboard").status_code == 401
+
+
+def test_09_dashboard_reads_seeded_database_rows(client):
+    sign_in(client)
+    body = client.get("/api/v1/dashboard").json()
+    assert body["overview"]["texas_observations"] == 1376
+    assert len(body["history"]) == 1376
+    assert body["overview"]["raw_rows"] == 81335
+
+
+def test_10_latest_forecast_uses_last_database_observation(client):
+    sign_in(client)
+    response = client.get("/api/v1/forecast/latest")
+    assert response.status_code == 200
+    assert response.json()["origin_date"] == "2024-04-20"
+    assert response.json()["target_date"] == "2024-04-27"
+
+
+def test_11_forecast_creation_persists_run(client):
+    sign_in(client)
+    before = client.get("/api/v1/forecast/runs?page=1&page_size=100").json()["total"]
+    response = client.post("/api/v1/forecast", json={"origin_date": "2024-04-13"})
+    assert response.status_code == 200
+    assert response.json()["run_id"] > 0
+    after = client.get("/api/v1/forecast/runs?page=1&page_size=100").json()["total"]
+    assert after == before + 1
+
+
+def test_12_forecast_rejects_origin_before_test_window(client):
+    sign_in(client)
+    response = client.post("/api/v1/forecast", json={"origin_date": "2020-08-01"})
+    assert response.status_code == 422
+
+
+def test_13_forecast_validates_date_input(client):
+    sign_in(client)
+    response = client.post("/api/v1/forecast", json={"origin_date": "not-a-date"})
+    assert response.status_code == 422
+
+
+def test_14_model_comparison_is_loaded_from_registry(client):
+    sign_in(client)
+    response = client.get("/api/v1/model-comparison")
+    assert response.status_code == 200
+    names = [m["model"] for m in response.json()["models"]]
+    assert "Ridge" in names
+    assert "Last-value / 7-day seasonal-naive" in names
+
+
+def test_15_observations_support_server_side_pagination(client):
+    sign_in(client)
+    body = client.get("/api/v1/observations?page=2&page_size=10").json()
+    assert body["page"] == 2
+    assert len(body["items"]) == 10
+    assert body["total"] == 1376
+
+
+def test_16_observations_support_multi_criteria_filters(client):
+    sign_in(client)
+    body = client.get("/api/v1/observations?min_utilization=0.9&from_date=2023-01-01&page_size=100").json()
+    assert all(item["utilization_pct"] >= 90 for item in body["items"])
+    assert all(item["date"] >= "2023-01-01" for item in body["items"])
+
+
+def test_17_user_role_cannot_access_admin_users(client):
+    sign_in(client, "user")
+    assert client.get("/api/v1/admin/users").status_code == 403
+
+
+def test_18_staff_role_cannot_access_super_admin_user_management(client):
+    sign_in(client, "staff")
+    assert client.get("/api/v1/admin/users").status_code == 403
+
+
+def test_19_super_admin_can_list_seeded_roles(client):
+    sign_in(client, "admin")
+    response = client.get("/api/v1/admin/users")
+    assert response.status_code == 200
+    assert {x["role"] for x in response.json()["items"]} == {"super_admin", "staff", "user"}
+
+
+def test_20_super_admin_can_create_user(client):
+    sign_in(client, "admin")
+    response = client.post("/api/v1/admin/users", json={
+        "email": "new.member@icuinsight.com", "full_name": "New Demo Member",
+        "password": "SecureDemoPass!2026", "role": "staff"
+    })
+    assert response.status_code == 201
+    assert response.json()["role"] == "staff"
+
+
+def test_21_duplicate_user_email_is_rejected(client):
+    sign_in(client, "admin")
+    body = {"email": "duplicate.check@icuinsight.com", "full_name": "Duplicate Test Member", "password": "SecureDemoPass!2026", "role": "staff"}
+    client.post("/api/v1/admin/users", json=body)
+    response = client.post("/api/v1/admin/users", json=body)
+    assert response.status_code == 409
+
+
+def test_22_standard_user_cannot_create_background_report(client):
+    sign_in(client, "user")
+    assert client.post("/api/v1/reports").status_code == 403
+
+
+def test_23_staff_can_create_and_download_background_report(client):
+    sign_in(client, "staff")
+    response = client.post("/api/v1/reports")
+    assert response.status_code == 200
+    report_id = response.json()["id"]
+    reports = client.get("/api/v1/reports").json()["items"]
+    report = next(item for item in reports if item["id"] == report_id)
+    assert report["status"] == "completed"
+    download = client.get(report["download_url"])
+    assert download.status_code == 200
+    assert b"ridge_prediction" in download.content
+
+
+def test_24_seeded_sample_report_is_downloadable(client):
+    sign_in(client, "staff")
+    rows = client.get("/api/v1/reports?page=1&page_size=10").json()["items"]
+    sample = next((row for row in rows if row["status"] == "completed"), None)
+    assert sample is not None
+    download = client.get(sample["download_url"])
+    assert download.status_code == 200
+    assert "text/csv" in download.headers["content-type"]
+
+
+def test_25_notifications_are_user_scoped_and_can_be_marked_read(client):
+    sign_in(client, "user")
+    body = client.get("/api/v1/notifications").json()
+    assert body["total"] >= 1
+    notification_id = body["items"][0]["id"]
+    response = client.post(f"/api/v1/notifications/{notification_id}/read")
+    assert response.status_code == 200
+    assert response.json()["is_read"] is True
+
+
+def test_26_dataset_list_is_database_backed(client):
+    sign_in(client)
+    body = client.get("/api/v1/datasets").json()
+    assert body["total"] >= 1
+    assert body["items"][0]["state"] == "TX"
+
+
+def test_27_csv_upload_rejects_missing_required_columns(client):
+    sign_in(client, "staff")
+    response = client.post("/api/v1/datasets/upload", files={"file": ("bad.csv", b"a,b\n1,2\n", "text/csv")})
+    assert response.status_code == 422
+
+
+def test_28_csv_upload_validates_and_persists_observations(client):
+    sign_in(client, "staff")
+    csv_body = b"state,date,adult_icu_bed_utilization\nUT,2024-01-01,0.71\nUT,2024-01-02,0.73\n"
+    response = client.post("/api/v1/datasets/upload", files={"file": ("sample_ut.csv", csv_body, "text/csv")})
+    assert response.status_code == 200
+    assert response.json()["valid_rows"] == 2
+    with SessionLocal() as db:
+        dataset = db.get(Dataset, response.json()["dataset_id"])
+        assert dataset is not None
+        assert db.scalar(select(func.count(DailyObservation.id)).where(DailyObservation.dataset_id == dataset.id)) == 2
+
+
+def test_29_logout_clears_session(client):
+    sign_in(client)
+    assert client.post("/api/v1/auth/logout").status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_30_refresh_token_rotates_session(client):
+    sign_in(client)
+    old_refresh = client.cookies.get("icu_refresh")
+    response = client.post("/api/v1/auth/refresh")
+    assert response.status_code == 200
+    assert client.cookies.get("icu_refresh") != old_refresh
+    assert client.get("/api/v1/auth/me").status_code == 200
+
+
+def test_31_admin_audit_trail_records_sensitive_actions(client):
+    sign_in(client)
+    response = client.get("/api/v1/admin/audit-logs")
+    assert response.status_code == 200
+    assert response.json()["total"] >= 1
+
+
+def test_32_public_registration_creates_standard_user_with_session(client):
+    response = client.post("/api/v1/auth/register", json={
+        "email": "self.registered@icuinsight.com", "full_name": "Self Registered", "password": "RegisteredPass!2026"
+    })
+    assert response.status_code == 201
+    assert response.json()["user"]["role"] == "user"
+    assert client.get("/api/v1/auth/me").status_code == 200
+
+
+def test_33_public_registration_cannot_choose_privileged_role(client):
+    response = client.post("/api/v1/auth/register", json={
+        "email": "attempt.admin@icuinsight.com", "full_name": "Attempt Admin",
+        "password": "RegisteredPass!2026", "role": "super_admin"
+    })
+    assert response.status_code == 422
+
+
+def test_34_public_registration_rejects_duplicate_email(client):
+    body = {"email": "register.duplicate@icuinsight.com", "full_name": "Duplicate Registration", "password": "RegisteredPass!2026"}
+    assert client.post("/api/v1/auth/register", json=body).status_code == 201
+    response = client.post("/api/v1/auth/register", json=body)
+    assert response.status_code == 409
+
+
+def test_35_clinical_viewer_cannot_bulk_export_source_history(client):
+    sign_in(client, "user")
+    assert client.get("/api/v1/exports/texas-history.csv").status_code == 403
+
+
+def test_36_clinical_viewer_cannot_bulk_export_backtest_predictions(client):
+    sign_in(client, "user")
+    assert client.get("/api/v1/exports/test-predictions.csv").status_code == 403
+
+
+def test_37_operations_manager_can_export_source_history(client):
+    sign_in(client, "staff")
+    response = client.get("/api/v1/exports/texas-history.csv")
+    assert response.status_code == 200
+    assert b"adult_icu_bed_utilization" in response.content
+
+
+def test_38_system_administrator_can_export_backtest_predictions(client):
+    sign_in(client, "admin")
+    response = client.get("/api/v1/exports/test-predictions.csv")
+    assert response.status_code == 200
+    assert b"forecast_origin_date" in response.content
+
+
+def test_39_clinical_viewer_cannot_import_aggregate_dataset(client):
+    sign_in(client, "user")
+    csv_body = b"state,date,adult_icu_bed_utilization\nUT,2024-01-01,0.71\n"
+    response = client.post("/api/v1/datasets/upload", files={"file": ("sample_ut.csv", csv_body, "text/csv")})
+    assert response.status_code == 403
+
+
+def test_40_operations_manager_cannot_view_security_audit_trail(client):
+    sign_in(client, "staff")
+    assert client.get("/api/v1/admin/audit-logs").status_code == 403

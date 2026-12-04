@@ -1,0 +1,31 @@
+ICU CAPACITY INTELLIGENCE - QUICK START (WINDOWS)
+
+1) Install Python 3.11, 3.12, or 3.13 from https://www.python.org/downloads/windows/
+   IMPORTANT: select "Add python.exe to PATH" during installation.
+2) Install Node.js LTS from https://nodejs.org/.
+3) Extract this ZIP. Open the inner ICU_Capacity_Intelligence folder in VS Code.
+4) Double-click setup_windows.bat ONCE and let it finish.
+5) Double-click start_windows.bat. It opens two terminal windows:
+   - FastAPI backend on 127.0.0.1:8000
+   - Vite frontend on 0.0.0.0:5173
+   Keep both windows open while using the site.
+6) Open http://localhost:5173.
+
+DEMO LOGINS
+Admin: admin@icuinsight.com / Admin@ICU2026!
+Staff: staff@icuinsight.com / Staff@ICU2026!
+User:  user@icuinsight.com / User@ICU2026!
+
+PHONE / SAME WI-FI ACCESS
+- Set the laptop's Wi-Fi network profile to Private.
+- Open PowerShell as Administrator in this project folder and run:
+    Set-ExecutionPolicy -Scope Process Bypass
+    .\allow_lan_access_windows.ps1
+- Run ipconfig and find IPv4 Address under Wireless LAN adapter Wi-Fi.
+- On the phone connected to the same Wi-Fi, open:
+    http://YOUR-LAPTOP-IP:5173
+- API and WebSocket calls are proxied through Vite to FastAPI, so port 8000 does not need to be opened to the LAN.
+- Verify from the phone at http://YOUR-LAPTOP-IP:5173/api/health.
+
+If setup fails, capture the complete setup_windows.bat output. If the browser cannot connect,
+make sure both startup windows remain open and that the phone is not on an isolated guest Wi-Fi.

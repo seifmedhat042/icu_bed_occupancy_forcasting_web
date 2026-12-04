@@ -1,0 +1,481 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, BedDouble,
+  CalendarDays, CheckCircle2, ChevronDown, CircleHelp, Clock3, Database, Download,
+  FileText, Gauge, HeartPulse, Info, LayoutDashboard, LineChart as LineIcon,
+  Menu, Microscope, Play, RefreshCw, ShieldAlert, Sparkles, Target, TrendingUp,
+  X, Zap, Bell, LogOut
+} from 'lucide-react';
+import LoginScreen from './LoginScreen.jsx';
+import WorkspacePage from './WorkspacePage.jsx';
+import {
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend,
+  Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis
+} from 'recharts';
+
+const API = import.meta.env.VITE_API_URL || window.location.origin;
+let refreshInFlight = null;
+const apiFetch = async (path, options = {}) => {
+  const request = () => fetch(`${API}${path}`, { ...options, credentials: 'include' });
+  let response = await request();
+  const isAuthRoute = path.startsWith('/api/v1/auth/login') || path.startsWith('/api/v1/auth/refresh');
+  if (response.status === 401 && !isAuthRoute) {
+    if (!refreshInFlight) {
+      refreshInFlight = fetch(`${API}/api/v1/auth/refresh`, { method: 'POST', credentials: 'include' })
+        .finally(() => { refreshInFlight = null; });
+    }
+    const renewed = await refreshInFlight;
+    if (renewed.ok) response = await request();
+  }
+  return response;
+};
+const fmt = (value, digits = 1) => value == null || Number.isNaN(Number(value)) ? '—' : Number(value).toFixed(digits);
+const comma = (value) => value == null ? '—' : Number(value).toLocaleString('en-US');
+const prettyDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+const shortDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) : '';
+
+const navItems = [
+  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+  { id: 'forecast', label: 'Forecast lab', icon: Sparkles },
+  { id: 'evaluation', label: 'Model evaluation', icon: BarChart3 },
+  { id: 'project', label: 'Model & methodology', icon: FileText },
+  { id: 'workspace', label: 'Data & operations', icon: Database, roles: ['super_admin', 'staff'] },
+];
+
+const ROLE_PRESENTATION = {
+  super_admin: {
+    label: 'System Administrator',
+    shortLabel: 'SYSTEM ADMIN',
+    summary: 'Manages accounts, access roles, approved data imports and audit history.',
+  },
+  staff: {
+    label: 'ICU Operations Manager',
+    shortLabel: 'ICU OPERATIONS',
+    summary: 'Reviews capacity trends, runs forecasts, imports approved datasets and prepares reports.',
+  },
+  user: {
+    label: 'Clinical Viewer',
+    shortLabel: 'CLINICAL VIEWER',
+    summary: 'Views aggregate trends and model evidence, and runs personal planning simulations.',
+  },
+};
+
+function MetricCard({ label, value, suffix, detail, icon: Icon, tone = 'cyan', trend }) {
+  return (
+    <section className={`metric-card tone-${tone}`}>
+      <div className="metric-top">
+        <span className="metric-label">{label}</span>
+        <span className="metric-icon"><Icon size={17} strokeWidth={1.8} /></span>
+      </div>
+      <div className="metric-value">{value}<small>{suffix}</small></div>
+      <div className="metric-bottom">
+        <span>{detail}</span>
+        {trend && <span className="metric-trend">{trend}</span>}
+      </div>
+    </section>
+  );
+}
+
+function Panel({ title, subtitle, action, children, className = '' }) {
+  return (
+    <section className={`panel ${className}`}>
+      <div className="panel-head">
+        <div><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ChartTooltip({ active, payload, label, suffix = '%' }) {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="chart-tooltip">
+      <strong>{label ? prettyDate(label) : ''}</strong>
+      {payload.map((item) => (
+        <div key={item.dataKey} className="tooltip-row">
+          <span className="tooltip-dot" style={{ background: item.color }} />
+          <span>{item.name}</span>
+          <b>{fmt(item.value, 2)}{suffix}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptyPanel({ message }) {
+  return <div className="empty-panel"><Activity size={22} /><span>{message}</span></div>;
+}
+
+function App() {
+  const [data, setData] = useState(null);
+  const [authUser, setAuthUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [history, setHistory] = useState([]);
+  const [page, setPage] = useState('dashboard');
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState('');
+  const [forecastDate, setForecastDate] = useState('');
+  const [forecast, setForecast] = useState(null);
+  const [forecastBusy, setForecastBusy] = useState(false);
+  const [forecastError, setForecastError] = useState('');
+  const [range, setRange] = useState('all');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const loadData = async () => {
+    setLoading(true);
+    setApiError('');
+    try {
+      const [dashboardResponse, historyResponse, latestResponse] = await Promise.all([
+        apiFetch('/api/v1/dashboard'),
+        apiFetch('/api/v1/forecast/runs?page=1&page_size=8'),
+        apiFetch('/api/v1/forecast/latest'),
+      ]);
+      if (!dashboardResponse.ok) throw new Error(`Dashboard API returned ${dashboardResponse.status}`);
+      const dashboard = await dashboardResponse.json();
+      setData(dashboard);
+      const historyBody = historyResponse.ok ? await historyResponse.json() : { items: [] };
+      setHistory(historyBody.items || []);
+      const latest = latestResponse.ok ? await latestResponse.json() : null;
+      if (latest) {
+        setForecast(latest);
+        setForecastDate(latest.origin_date);
+      } else {
+        setForecastDate(dashboard.overview.last_observation_date);
+      }
+    } catch (error) {
+      setApiError(error.message || 'Unable to connect to the backend.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    apiFetch('/api/v1/auth/me').then(async response => {
+      if (!response.ok) return null;
+      const body = await response.json();
+      return body.user;
+    }).then(async user => {
+      if (!active) return;
+      if (user) { setAuthUser(user); await loadData(); }
+      else setLoading(false);
+    }).catch(() => setLoading(false)).finally(() => { if (active) setAuthChecking(false); });
+    return () => { active = false; };
+  }, []);
+
+  const filteredHistory = useMemo(() => {
+    if (!data?.history?.length) return [];
+    const days = range === '90d' ? 90 : range === '180d' ? 180 : null;
+    if (!days) return data.history;
+    const last = new Date(`${data.overview.last_observation_date}T00:00:00`);
+    const cutoff = new Date(last.getTime() - days * 86400000);
+    return data.history.filter((item) => new Date(`${item.date}T00:00:00`) >= cutoff);
+  }, [data, range]);
+
+  const runForecast = async (event) => {
+    event?.preventDefault();
+    if (!forecastDate) return;
+    setForecastBusy(true);
+    setForecastError('');
+    try {
+      const response = await apiFetch('/api/v1/forecast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ origin_date: forecastDate }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || `Forecast API returned ${response.status}`);
+      setForecast(body);
+      const historyResponse = await apiFetch('/api/v1/forecast/runs?page=1&page_size=8');
+      if (historyResponse.ok) setHistory((await historyResponse.json()).items || []);
+    } catch (error) {
+      setForecastError(error.message || 'Forecast could not be generated.');
+    } finally {
+      setForecastBusy(false);
+    }
+  };
+
+  const visibleNavItems = navItems.filter((item) => !item.roles || item.roles.includes(authUser?.role));
+  const roleInfo = ROLE_PRESENTATION[authUser?.role] || ROLE_PRESENTATION.user;
+  const goTo = (id) => { if (!visibleNavItems.some((item) => item.id === id)) return; setPage(id); setSidebarOpen(false); };
+  const signOut = async () => { try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }); } finally { setAuthUser(null); setData(null); setHistory([]); setLoading(false); setPage('dashboard'); } };
+
+  if (authChecking) { return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">Checking secure session…</div></div>; }
+  if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); loadData(); }} />; }
+  if (loading) {
+    return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">ICU Capacity Intelligence</div><div className="loading-sub">Loading the Texas historical series and trained model…</div><div className="loading-track"><span /></div></div>;
+  }
+
+  if (apiError || !data) {
+    return <div className="error-screen"><div className="error-card"><div className="error-icon"><Database size={25} /></div><h1>Backend connection unavailable</h1><p>{apiError || 'The dashboard data could not be loaded.'}</p><p className="muted">Start the FastAPI service, then refresh this page.</p><button className="primary-button" onClick={loadData}><RefreshCw size={16} /> Try again</button><code>uvicorn backend.main:app --reload</code></div></div>;
+  }
+
+  const overview = data.overview;
+  const metrics = data.metrics;
+  const latestDataPoint = data.history[data.history.length - 1];
+  const menuIcon = page === 'dashboard' ? LayoutDashboard : page === 'forecast' ? Sparkles : page === 'evaluation' ? BarChart3 : page === 'workspace' ? Database : FileText;
+  const PageIcon = menuIcon;
+
+  return (
+    <div className="app-shell">
+      {sidebarOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
+        <div className="brand-lockup">
+          <div className="brand-symbol"><Activity size={22} strokeWidth={2.4} /></div>
+          <div><div className="brand-title">ICU<span>/</span>INSIGHT</div><div className="brand-subtitle">CAPACITY INTELLIGENCE</div></div>
+          <button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
+        </div>
+        <div className="workspace-label">WORKSPACE</div>
+        <div className="nav-stack">
+          {visibleNavItems.map((item) => {
+            const Icon = item.icon;
+            return <button key={item.id} className={`nav-item ${page === item.id ? 'active' : ''}`} onClick={() => goTo(item.id)}><Icon size={18} /><span>{item.label}</span>{page === item.id && <span className="nav-active-dot" />}</button>;
+          })}
+        </div>
+        <div className="sidebar-spacer" />
+        <div className="sidebar-data-card">
+          <div className="data-card-icon"><Database size={17} /></div>
+          <div className="data-card-title">Historical dataset</div>
+          <div className="data-card-text">Texas · {comma(overview.texas_observations)} daily observations</div>
+          <div className="data-card-date">Through {prettyDate(overview.last_observation_date)}</div>
+        </div>
+        <div className="sidebar-account-panel">
+          <div className="sidebar-account-avatar">{authUser.full_name?.slice(0, 1) || 'U'}</div>
+          <div className="sidebar-account-meta"><strong>{authUser.full_name || 'Signed-in user'}</strong><small title={roleInfo.summary}>{roleInfo.label}</small></div>
+          <button className="sidebar-signout" onClick={signOut} title="Sign out of ICU Insight"><LogOut size={15} /><span>Sign out</span></button>
+        </div>
+        <div className="sidebar-footer"><span className="status-dot" /> LOCAL RESEARCH BUILD <span className="version-tag">v1.0</span></div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
+          <div className="breadcrumb"><span>Workspace</span><i>/</i><b>{visibleNavItems.find((item) => item.id === page)?.label || 'Overview'}</b></div>
+          <div className="topbar-right"><div className="state-pill"><span className="state-dot" /> TEXAS <span className="pill-divider" /> US</div><div className="data-status"><span className="status-dot" /> ARCHIVED DATA</div><div className="account-chip"><span>{authUser.full_name?.slice(0,1) || 'U'}</span><div><b>{authUser.full_name}</b><small>{roleInfo.shortLabel}</small></div></div><button className="logout-button" title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut size={15}/><span>Sign out</span></button></div>
+        </header>
+
+        <div className="page-content">
+          {page === 'dashboard' && <DashboardPage data={data} metrics={metrics} history={filteredHistory} range={range} setRange={setRange} onOpenForecast={() => goTo('forecast')} />}
+          {page === 'forecast' && <ForecastPage data={data} forecastDate={forecastDate} setForecastDate={setForecastDate} forecast={forecast} forecastBusy={forecastBusy} forecastError={forecastError} runForecast={runForecast} history={history} />}
+          {page === 'evaluation' && <EvaluationPage data={data} metrics={metrics} />}
+          {page === 'project' && <ProjectPage data={data} />}
+          {page === 'workspace' && visibleNavItems.some((item) => item.id === 'workspace') && <WorkspacePage apiFetch={apiFetch} apiBase={API} user={authUser} />}
+          <footer className="page-footer"><span>ICU CAPACITY INTELLIGENCE <b>•</b> ACADEMIC ML PROJECT</span><span>Historical HHS state-level series · Texas (TX)</span></footer>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function DashboardPage({ data, metrics, history, range, setRange, onOpenForecast }) {
+  const { overview, cv, test_predictions, validation_benchmark } = data;
+  const ridgeGap = metrics.ml_minus_naive_mae_pp;
+  const modelChart = validation_benchmark.map((item) => ({ ...item, label: item.is_reference ? 'Naïve reference' : item.model.replace('HistGradientBoosting', 'Hist. Gradient Boosting').replace('Random Forest', 'Random Forest') }));
+  const targetChart = test_predictions.filter((_, index) => index % 2 === 0);
+  return <>
+    <div className="page-heading">
+      <div><div className="eyebrow"><span className="eyebrow-line" /> HISTORICAL FORECASTING WORKSPACE</div><h1>ICU Capacity <span>Intelligence</span></h1><p>Understand utilization trends. Explore a seven-day forecast. Make the model's performance transparent.</p></div>
+      <button className="primary-button heading-action" onClick={onOpenForecast}><Sparkles size={16} /> Open forecast lab <ArrowRight size={15} /></button>
+    </div>
+
+    <div className="archive-banner"><div className="archive-icon"><Info size={18} /></div><div><strong>Historical dataset — not live hospital status</strong><span>The Texas source series ends on {prettyDate(overview.last_observation_date)}. The interface replays out-of-sample forecasts and can project from the last archived observation.</span></div><span className="archive-chip">ARCHIVE</span></div>
+
+    <div className="metric-grid">
+      <MetricCard label="Texas observations" value={comma(overview.texas_observations)} detail={`${prettyDate(overview.start_date)} — ${prettyDate(overview.last_observation_date)}`} icon={Database} tone="cyan" />
+      <MetricCard label="Forecast horizon" value={overview.forecast_horizon_days} suffix=" days" detail="Forecast origin t → target t + 7" icon={CalendarDays} tone="violet" />
+      <MetricCard label="Ridge test MAE" value={fmt(metrics.mae_pp, 2)} suffix=" pp" detail="Mean absolute error on held-out test" icon={Target} tone="blue" />
+      <MetricCard label="Naïve test MAE" value={fmt(metrics.naive_reference_mae_pp, 2)} suffix=" pp" detail="Last observed utilization at origin" icon={Gauge} tone="amber" />
+    </div>
+
+    <div className="content-grid two-one">
+      <Panel title="Adult ICU utilization" subtitle="Texas daily series · measured utilization (%)" action={<div className="panel-actions"><div className="segmented-control"><button className={range === '90d' ? 'selected' : ''} onClick={() => setRange('90d')}>90D</button><button className={range === '180d' ? 'selected' : ''} onClick={() => setRange('180d')}>180D</button><button className={range === 'all' ? 'selected' : ''} onClick={() => setRange('all')}>All</button></div><a className="export-mini" href={`${API}/api/v1/exports/texas-history.csv`} title="Download Texas source series"><Download size={13} /></a></div>}>
+        <div className="chart-legend"><span><i className="legend-line cyan" /> Utilization</span><span><i className="legend-line dashed" /> Example 85% threshold</span></div>
+        <div className="chart-wrap large-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={history} margin={{ top: 12, right: 12, left: -12, bottom: 0 }}><defs><linearGradient id="utilFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#39d6d0" stopOpacity={0.28} /><stop offset="95%" stopColor="#39d6d0" stopOpacity={0.015} /></linearGradient></defs><CartesianGrid stroke="#ffffff" strokeOpacity={0.055} vertical={false} /><XAxis dataKey="date" tickFormatter={shortDate} minTickGap={45} axisLine={false} tickLine={false} tick={{ fill: '#8393a9', fontSize: 11 }} /><YAxis domain={['auto', 'auto']} tickFormatter={(v) => `${v}%`} axisLine={false} tickLine={false} tick={{ fill: '#8393a9', fontSize: 11 }} /><Tooltip content={<ChartTooltip />} /><ReferenceLine y={85} stroke="#eea84b" strokeDasharray="5 5" strokeOpacity={0.9} /><Area type="monotone" dataKey="utilization_pct" name="Utilization" stroke="#45d8d2" strokeWidth={2.3} fill="url(#utilFill)" activeDot={{ r: 4, stroke: '#07111f', strokeWidth: 2 }} /></AreaChart></ResponsiveContainer></div>
+        <div className="chart-footnote"><span><span className="mini-dot cyan-dot" /> {comma(history.length)} daily points in view</span><span>Source: HHS corrected state timeseries</span></div>
+      </Panel>
+      <Panel title="Reporting coverage" subtitle="Hospitals contributing to the utilization measure">
+        <div className="coverage-summary"><div><strong>{fmt(latestCoverage(history), 0)}</strong><span>reporting hospitals at latest point</span></div><div className="coverage-tag">DATA QUALITY</div></div>
+        <div className="chart-wrap coverage-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={history} margin={{ top: 8, right: 2, left: -18, bottom: 0 }}><defs><linearGradient id="coverageFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#9b8cff" stopOpacity={0.28} /><stop offset="100%" stopColor="#9b8cff" stopOpacity={0.01} /></linearGradient></defs><CartesianGrid stroke="#ffffff" strokeOpacity={0.055} vertical={false} /><XAxis dataKey="date" tickFormatter={shortDate} minTickGap={35} axisLine={false} tickLine={false} tick={{ fill: '#8393a9', fontSize: 10 }} /><YAxis axisLine={false} tickLine={false} tick={{ fill: '#8393a9', fontSize: 10 }} /><Tooltip content={<ChartTooltip suffix=" hospitals" />} /><Area type="monotone" dataKey="coverage" name="Reporting hospitals" stroke="#a89bff" strokeWidth={2} fill="url(#coverageFill)" connectNulls /></AreaChart></ResponsiveContainer></div>
+        <div className="insight-note"><Info size={14} /><span>Coverage shifts can change the aggregate series even when underlying demand is similar.</span></div>
+      </Panel>
+    </div>
+
+    <div className="content-grid two-one">
+      <Panel title="Held-out test: actual vs forecast" subtitle="Out-of-sample target dates · Jul 2023 to Apr 2024" action={<span className="panel-chip">274 TEST SAMPLES</span>}>
+        <div className="chart-legend"><span><i className="legend-line cyan" /> Actual</span><span><i className="legend-line violet" /> Ridge</span><span><i className="legend-line amber" /> Naïve</span></div>
+        <div className="chart-wrap test-chart"><ResponsiveContainer width="100%" height="100%"><ComposedChart data={targetChart} margin={{ top: 8, right: 10, left: -12, bottom: 0 }}><CartesianGrid stroke="#ffffff" strokeOpacity={0.055} vertical={false} /><XAxis dataKey="target_date" tickFormatter={shortDate} minTickGap={40} axisLine={false} tickLine={false} tick={{ fill: '#8393a9', fontSize: 10 }} /><YAxis domain={['auto', 'auto']} tickFormatter={(v) => `${v}%`} axisLine={false} tickLine={false} tick={{ fill: '#8393a9', fontSize: 10 }} /><Tooltip content={<ChartTooltip />} /><Line type="monotone" dataKey="actual_pct" name="Actual" stroke="#45d8d2" strokeWidth={2.1} dot={false} /><Line type="monotone" dataKey="ridge_pct" name="Ridge" stroke="#a89bff" strokeWidth={1.8} strokeDasharray="5 4" dot={false} /><Line type="monotone" dataKey="naive_pct" name="Naïve" stroke="#efb35d" strokeWidth={1.6} strokeDasharray="3 5" dot={false} /></ComposedChart></ResponsiveContainer></div>
+        <div className="chart-footnote"><span>Dates shown are target dates (origin + 7 days).</span><span>Lower error is better.</span></div>
+      </Panel>
+      <Panel title="Validation benchmark" subtitle="Five-fold expanding time-series CV · MAE (pp)">
+        <div className="benchmark-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={modelChart} layout="vertical" margin={{ top: 4, right: 18, left: 6, bottom: 4 }}><CartesianGrid stroke="#ffffff" strokeOpacity={0.055} horizontal={false} /><XAxis type="number" tick={{ fill: '#8393a9', fontSize: 10 }} axisLine={false} tickLine={false} /><YAxis dataKey="label" type="category" width={118} tick={{ fill: '#b5c1d1', fontSize: 10 }} axisLine={false} tickLine={false} /><Tooltip formatter={(value) => [`${fmt(value, 3)} pp`, 'CV MAE']} contentStyle={{ background: '#101e31', border: '1px solid #293b52', borderRadius: 10, color: '#edf4fc' }} /><Bar dataKey="cv_mae_pp" name="CV MAE" radius={[0, 6, 6, 0]} barSize={17} fill="#49d6cf" /></BarChart></ResponsiveContainer></div>
+        <div className="result-callout"><div className="result-callout-icon"><ArrowDownRight size={16} /></div><div><strong>Naïve reference leads</strong><span>It has a lower CV MAE than the selected ML candidate by {fmt(cv.ridge_mae_pp - cv.naive_mae_pp, 3)} percentage points.</span></div></div>
+      </Panel>
+    </div>
+
+    <div className="bottom-cta"><div className="cta-orb"><Sparkles size={21} /></div><div><strong>Explore a forecast from the archived series</strong><span>Choose an out-of-sample date and compare Ridge with the last-value baseline.</span></div><button className="secondary-button" onClick={onOpenForecast}>Launch forecast lab <ArrowRight size={15} /></button></div>
+  </>;
+}
+
+function latestCoverage(history) {
+  for (let i = history.length - 1; i >= 0; i--) if (history[i].coverage != null) return history[i].coverage;
+  return null;
+}
+
+function ForecastPage({ data, forecastDate, setForecastDate, forecast, forecastBusy, forecastError, runForecast, history }) {
+  const { overview } = data;
+  return <>
+    <div className="page-heading">
+      <div><div className="eyebrow"><span className="eyebrow-line" /> INTERACTIVE MODEL EXPERIENCE</div><h1>Forecast <span>lab</span></h1><p>Replay the trained Ridge model at a selected Texas forecast origin and compare it with a simple last-value reference.</p></div>
+      <div className="lab-model-badge"><span className="status-dot" /> RIDGE PIPELINE LOADED</div>
+    </div>
+
+    <div className="archive-banner"><div className="archive-icon"><ShieldAlert size={18} /></div><div><strong>Historical replay only</strong><span>Origins are restricted to the held-out test period and final archived date. The final projection has no observed +7-day target in this dataset.</span></div><span className="archive-chip">NO LIVE FEED</span></div>
+
+    <div className="forecast-layout">
+      <div className="forecast-main">
+        <Panel title="Build a 7-day forecast" subtitle="Select a date with available Texas source observations" className="forecast-form-panel">
+          <form onSubmit={runForecast} className="forecast-form">
+            <div className="form-field"><label htmlFor="origin-date">FORECAST ORIGIN DATE</label><div className="date-input-wrap"><CalendarDays size={17} /><input id="origin-date" type="date" min={overview.test_start_date} max={overview.last_observation_date} value={forecastDate} onChange={(e) => setForecastDate(e.target.value)} required /></div><small>Allowed: {prettyDate(overview.test_start_date)} – {prettyDate(overview.last_observation_date)}</small></div>
+            <div className="forecast-arrow"><ArrowRight size={20} /><span>+7 days</span></div>
+            <div className="target-date-card"><span>TARGET DATE</span><strong>{forecastDate ? prettyDate(addDays(forecastDate, 7)) : 'Choose a date'}</strong><small>Adult ICU utilization</small></div>
+            <button className="primary-button run-button" disabled={forecastBusy || !forecastDate} type="submit">{forecastBusy ? <><RefreshCw size={16} className="spin" /> Running model…</> : <><Play size={16} fill="currentColor" /> Generate forecast</>}</button>
+          </form>
+          {forecastError && <div className="form-error"><Info size={15} /> {forecastError}</div>}
+        </Panel>
+
+        {forecast && <>
+          <div className="forecast-result-head"><div><div className="eyebrow"><span className="eyebrow-line" /> FORECAST RESULT</div><h2>{forecast.is_historical_replay ? 'Backtest replay' : 'Latest archive projection'}</h2><p>Origin {prettyDate(forecast.origin_date)} · Target {prettyDate(forecast.target_date)}</p></div><span className={`pressure-badge ${pressureClass(forecast.prediction)}`}>{forecast.planning_band}</span></div>
+          <div className="forecast-value-grid">
+            <div className="forecast-value-card primary-forecast"><div className="forecast-card-label"><span className="forecast-mark ridge-mark" /> RIDGE PREDICTION</div><div className="forecast-big-value">{fmt(forecast.prediction_pct, 2)}<small>%</small></div><div className="forecast-card-foot">Selected ML model · +{forecast.horizon_days} days</div><div className="forecast-glow" /></div>
+            <div className="forecast-value-card"><div className="forecast-card-label"><span className="forecast-mark naive-mark" /> NAÏVE REFERENCE</div><div className="forecast-big-value">{fmt(forecast.naive_prediction_pct, 2)}<small>%</small></div><div className="forecast-card-foot">Latest observed utilization at origin</div></div>
+            <div className="forecast-value-card"><div className="forecast-card-label"><span className="forecast-mark actual-mark" /> ACTUAL TARGET</div><div className="forecast-big-value">{forecast.actual_pct == null ? '—' : fmt(forecast.actual_pct, 2)}<small>{forecast.actual_pct == null ? '' : '%'}</small></div><div className="forecast-card-foot">{forecast.actual_pct == null ? 'Not present in archived source' : `Ridge absolute error: ${fmt(forecast.absolute_error_pp, 2)} pp`}</div></div>
+          </div>
+
+          <Panel title="Forecast snapshot" subtitle="Model output alongside origin-time context" className="snapshot-panel">
+            <div className="snapshot-grid">
+              <div className="snapshot-item"><span>Origin utilization</span><strong>{fmt(forecast.origin_utilization_pct, 2)}%</strong></div>
+              <div className="snapshot-item"><span>Staffed ICU beds at origin</span><strong>{comma(forecast.staffed_beds_at_origin)}</strong></div>
+              <div className="snapshot-item"><span>Illustrative occupied beds</span><strong>{fmt(forecast.illustrative_occupied_beds, 0)}</strong><small>Assumes staffed capacity stays unchanged</small></div>
+              <div className="snapshot-item"><span>Reporting hospital coverage</span><strong>{comma(forecast.coverage_hospitals)}</strong></div>
+            </div>
+            <div className={`forecast-note ${forecast.is_historical_replay ? 'note-history' : 'note-projection'}`}><Info size={16} /><span>{forecast.note} {forecast.clinical_warning}</span></div>
+          </Panel>
+        </>}
+      </div>
+
+      <aside className="forecast-side">
+        <Panel title="How to read this" subtitle="Forecast interpretation">
+          <div className="read-step"><div className="step-number">01</div><div><strong>Forecast origin</strong><span>Every input is drawn from the selected date or earlier. The target is exactly seven days ahead.</span></div></div>
+          <div className="read-step"><div className="step-number">02</div><div><strong>Ridge regression</strong><span>The saved preprocessing pipeline and trained Ridge model produce the ML estimate.</span></div></div>
+          <div className="read-step"><div className="step-number">03</div><div><strong>Naïve benchmark</strong><span>Uses the latest known utilization at origin t. It is a meaningful baseline for the +7-day horizon.</span></div></div>
+          <div className="read-step"><div className="step-number">04</div><div><strong>Planning band</strong><span>85%, 90% and 95% are illustrative thresholds from the research guide, not validated clinical alerts.</span></div></div>
+        </Panel>
+        <Panel title="Recent runs" subtitle="Saved to the application database">
+          {history.length ? <div className="run-history">{history.slice(0, 6).map((run) => <div className="run-history-row" key={run.id}><div className="run-history-date"><strong>{prettyDate(run.origin_date)}</strong><span>→ {prettyDate(run.target_date)}</span></div><div className="run-history-value">{fmt(run.ridge_prediction * 100, 2)}%</div></div>)}</div> : <EmptyPanel message="Your forecast runs will appear here." />}
+        </Panel>
+      </aside>
+    </div>
+  </>;
+}
+
+function addDays(dateValue, days) {
+  if (!dateValue) return '';
+  const date = new Date(`${dateValue}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function pressureClass(value) {
+  if (value >= 0.95) return 'pressure-high';
+  if (value >= 0.85) return 'pressure-mid';
+  return 'pressure-low';
+}
+
+function EvaluationPage({ data, metrics }) {
+  const { model_comparison, validation_benchmark, cv, feature_weights, threshold_audit } = data;
+  const sorted = [...validation_benchmark].sort((a, b) => a.cv_mae_pp - b.cv_mae_pp);
+  const topWeights = [...feature_weights].slice(0, 8).reverse();
+  return <>
+    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> MODEL TRANSPARENCY</div><h1>Model <span>evaluation</span></h1><p>See how the candidate algorithms performed in chronological validation and on the untouched test period.</p></div><div className="lab-model-badge"><CheckCircle2 size={15} /> TEST SET LOCKED</div></div>
+    <div className="archive-banner"><div className="archive-icon"><Info size={18} /></div><div><strong>Model selection and final evaluation are kept separate</strong><span>The candidate was selected using training-only time-series cross-validation. The held-out test set was evaluated once after selection.</span></div></div>
+
+    <div className="metric-grid three-cards">
+      <MetricCard label="Ridge CV MAE" value={fmt(cv.ridge_mae_pp, 3)} suffix=" pp" detail={`± ${fmt(cv.ridge_std_pp, 3)} pp across folds`} icon={Target} tone="cyan" />
+      <MetricCard label="Ridge test RMSE" value={fmt(metrics.rmse_pp, 3)} suffix=" pp" detail="Penalizes larger forecast misses" icon={Activity} tone="violet" />
+      <MetricCard label="Test R²" value={fmt(metrics.r2, 3)} detail="Explained variance on held-out data" icon={TrendingUp} tone="blue" />
+    </div>
+
+    <div className="content-grid two-one">
+      <Panel title="Cross-validation benchmark" subtitle="Selected CV MAE · lower is better">
+        <div className="chart-legend"><span><i className="legend-line cyan" /> ML candidates</span><span><i className="legend-line amber" /> Naïve reference</span></div>
+        <div className="evaluation-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={sorted} layout="vertical" margin={{ top: 4, right: 32, left: 8, bottom: 4 }}><CartesianGrid stroke="#ffffff" strokeOpacity={0.06} horizontal={false} /><XAxis type="number" tick={{ fill: '#8393a9', fontSize: 11 }} axisLine={false} tickLine={false} unit=" pp" /><YAxis type="category" dataKey="model" width={185} tick={{ fill: '#b5c1d1', fontSize: 11 }} axisLine={false} tickLine={false} /><Tooltip formatter={(value) => [`${fmt(value, 3)} pp`, 'CV MAE']} contentStyle={{ background: '#101e31', border: '1px solid #293b52', borderRadius: 10, color: '#edf4fc' }} /><Bar dataKey="cv_mae_pp" radius={[0, 6, 6, 0]} barSize={24}>{sorted.map((entry, index) => <Cell key={entry.model} fill={entry.is_reference ? '#efb35d' : index === 1 ? '#a89bff' : '#49d6cf'} />)}</Bar></BarChart></ResponsiveContainer></div>
+        <div className="result-callout"><div className="result-callout-icon"><Info size={16} /></div><div><strong>The reference baseline is stronger</strong><span>Naïve CV MAE: {fmt(cv.naive_mae_pp, 3)} pp. Ridge CV MAE: {fmt(cv.ridge_mae_pp, 3)} pp.</span></div></div>
+      </Panel>
+      <Panel title="Test set comparison" subtitle="274 unseen forecast origins">
+        <div className="comparison-stat"><span>Ridge MAE</span><strong>{fmt(metrics.mae_pp, 3)} <small>pp</small></strong><div className="comparison-track"><span style={{ width: `${Math.min(100, metrics.mae_pp / 1.8 * 100)}%` }} /></div></div>
+        <div className="comparison-stat amber-stat"><span>Naïve MAE</span><strong>{fmt(metrics.naive_reference_mae_pp, 3)} <small>pp</small></strong><div className="comparison-track"><span style={{ width: `${Math.min(100, metrics.naive_reference_mae_pp / 1.8 * 100)}%` }} /></div></div>
+        <div className="test-delta"><span>Ridge minus naïve MAE</span><strong>+{fmt(metrics.ml_minus_naive_mae_pp, 3)} pp</strong><small>Positive means the naïve reference made fewer absolute errors.</small></div>
+      </Panel>
+    </div>
+
+    <Panel title="Candidate model comparison" subtitle="Three required ML families evaluated with the same chronological folds" action={<a className="secondary-button export-link" href={`${API}/api/v1/exports/test-predictions.csv`}><Download size={14} /> Export test predictions</a>}>
+      <div className="table-wrap"><table className="data-table"><thead><tr><th>MODEL</th><th>FAMILY</th><th>SELECTED VERSION</th><th>CV MAE</th><th>STD. DEV.</th><th>CV R²</th></tr></thead><tbody>{model_comparison.map((item) => <tr key={item.model}><td><strong>{item.model}</strong></td><td>{item.family}</td><td><span className="version-pill">{item.version}</span></td><td className="number-cell">{fmt(item.cv_mae_pp, 3)} pp</td><td className="number-cell">{fmt(item.cv_std_pp, 3)} pp</td><td className="number-cell">{fmt(item.cv_r2, 3)}</td></tr>)}</tbody></table></div>
+      <div className="table-note"><Info size={14} /> The Ridge pipeline is the best among the three required ML candidates. It does not outperform the fixed naïve reference on this dataset/run.</div>
+    </Panel>
+
+    <div className="content-grid two-one">
+      <Panel title="Ridge model weights" subtitle="Largest standardized coefficients · direction of association, not causation">
+        <div className="weights-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={topWeights} layout="vertical" margin={{ top: 4, right: 18, left: 8, bottom: 4 }}><CartesianGrid stroke="#ffffff" strokeOpacity={0.055} horizontal={false} /><XAxis type="number" tick={{ fill: '#8393a9', fontSize: 10 }} axisLine={false} tickLine={false} unit=" pp / SD" /><YAxis type="category" dataKey="feature" width={170} tick={{ fill: '#b5c1d1', fontSize: 9 }} axisLine={false} tickLine={false} /><Tooltip formatter={(value) => [`${fmt(value, 3)} pp per SD`, 'Coefficient']} contentStyle={{ background: '#101e31', border: '1px solid #293b52', borderRadius: 10, color: '#edf4fc' }} /><ReferenceLine x={0} stroke="#71869b" /><Bar dataKey="coefficient_pp_per_sd" radius={[0, 5, 5, 0]} barSize={15}>{topWeights.map((item) => <Cell key={item.feature} fill={item.coefficient_pp_per_sd >= 0 ? '#49d6cf' : '#a89bff'} />)}</Bar></BarChart></ResponsiveContainer></div>
+        <div className="table-note"><Info size={14} /> Coefficients are in percentage points per one standard deviation of each scaled feature. They are not causal effects.</div>
+      </Panel>
+      <Panel title="Example 85% threshold audit" subtitle="Research-only high-pressure classification check">
+        <div className="threshold-score"><div><span>Threshold recall</span><strong>{fmt(threshold_audit.recall * 100, 2)}%</strong><small>Share of actual ≥{fmt(threshold_audit.threshold_pct, 0)}% cases detected</small></div><div className="score-ring"><div><strong>{fmt(threshold_audit.recall * 100, 0)}</strong><span>RECALL</span></div></div></div>
+        <div className="false-alert-box"><div><span>False alert rate</span><strong>{fmt(threshold_audit.false_alert_rate * 100, 2)}%</strong></div><Info size={17} /></div>
+        <div className="threshold-warning">High threshold recall comes with many false alerts. This is an exploratory metric, not a validated clinical alarm.</div>
+      </Panel>
+    </div>
+
+    <Panel title="Held-out test metrics" subtitle="Final Ridge evaluation · values are from the executed notebook artifacts">
+      <div className="metrics-detail-grid">
+        <div><span>MAE</span><strong>{fmt(metrics.mae_pp, 3)} pp</strong><small>Mean absolute error</small></div>
+        <div><span>RMSE</span><strong>{fmt(metrics.rmse_pp, 3)} pp</strong><small>Root mean squared error</small></div>
+        <div><span>R²</span><strong>{fmt(metrics.r2, 3)}</strong><small>Explained variance</small></div>
+        <div><span>MAPE</span><strong>{fmt(metrics.mape_percent, 3)}%</strong><small>Mean absolute percentage error</small></div>
+        <div><span>sMAPE</span><strong>{fmt(metrics.smape_percent, 3)}%</strong><small>Symmetric percentage error</small></div>
+        <div><span>Bias</span><strong>{metrics.bias_pp > 0 ? '+' : ''}{fmt(metrics.bias_pp, 3)} pp</strong><small>Mean prediction − actual</small></div>
+        <div><span>90th percentile error</span><strong>{fmt(metrics.p90_abs_error_pp, 3)} pp</strong><small>Absolute error percentile</small></div>
+        <div><span>Maximum error</span><strong>{fmt(metrics.max_abs_error_pp, 3)} pp</strong><small>Largest absolute miss</small></div>
+      </div>
+    </Panel>
+  </>;
+}
+
+function ProjectPage({ data }) {
+  const { overview, cv, disclaimer } = data;
+  const tasks = [
+    { num: '01', title: 'Data understanding & EDA', desc: 'Inspect the corrected HHS state-level dataset, assess missingness and duplicates, and explore Texas adult ICU utilization and reporting coverage.', tag: 'DATA QUALITY' },
+    { num: '02', title: 'Feature engineering', desc: 'Construct calendar fields, operational ratios, exact 1 / 7 / 14-day lags, and the seven-day-ahead target. Split chronologically with a seven-observation gap.', tag: 'LEAKAGE CONTROL' },
+    { num: '03', title: 'Model research & validation', desc: 'Compare Ridge, Random Forest and HistGradientBoosting with five expanding time-series folds. Tune only on the training period and evaluate once on held-out data.', tag: 'MODEL EVALUATION' },
+  ];
+  return <>
+    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> PROJECT DOCUMENTATION</div><h1>Inside the <span>project</span></h1><p>Scope, data design, modeling workflow, and the limitations behind every chart on this dashboard.</p></div></div>
+    <div className="project-hero"><div className="hero-grid-pattern" /><div className="project-hero-content"><div className="project-kicker"><HeartPulse size={16} /> PREDICTIVE ICU CAPACITY PLANNING</div><h2>Short-term adult ICU<br /><span>occupancy forecasting</span></h2><p>A retrospective, state-level machine learning prototype focused on Texas, using daily observations to estimate adult ICU utilization seven days ahead.</p><div className="hero-tags"><span>SUPERVISED TIME SERIES</span><span>REGRESSION</span><span>TEXAS · TX</span></div></div><div className="hero-visual"><div className="hero-ring ring-one" /><div className="hero-ring ring-two" /><div className="hero-center"><Activity size={37} /></div><div className="hero-floating-card"><span>FORECAST HORIZON</span><strong>+7 <small>DAYS</small></strong></div></div></div>
+    <div className="project-facts-grid"><div><Database size={18} /><span>Original dataset</span><strong>{comma(overview.raw_rows)} rows</strong><small>135 source columns</small></div><div><Gauge size={18} /><span>Selected region</span><strong>Texas (TX)</strong><small>{comma(overview.texas_observations)} usable observations</small></div><div><CalendarDays size={18} /><span>Observation window</span><strong>{prettyDate(overview.start_date)}</strong><small>Through {prettyDate(overview.last_observation_date)}</small></div><div><Microscope size={18} /><span>Selected ML candidate</span><strong>Ridge Regression</strong><small>Default configuration</small></div></div>
+    <Panel title="Project workflow" subtitle="Three tasks, one reproducible forecasting pipeline">
+      <div className="task-timeline">{tasks.map((task, index) => <div className="task-row" key={task.num}><div className="task-index">{task.num}</div><div className="task-body"><h3>{task.title}</h3><p>{task.desc}</p><span className="task-tag">{task.tag}</span></div>{index < tasks.length - 1 && <div className="task-connector" />}</div>)}</div>
+    </Panel>
+    <div className="content-grid two-one">
+      <Panel title="Modeling design" subtitle="How the forecasting experiment is structured">
+        <div className="design-list"><div><span>Problem type</span><strong>Supervised time-series regression</strong></div><div><span>Target</span><strong>Adult ICU utilization at origin date + 7 days</strong></div><div><span>Forecast input rule</span><strong>Values observed on or before origin date t</strong></div><div><span>Train / test split</span><strong>Chronological 80 / 20 with a 7-day gap</strong></div><div><span>Validation</span><strong>{cv.method}</strong></div><div><span>Primary metric</span><strong>MAE · percentage points</strong></div></div>
+      </Panel>
+      <Panel title="Tech stack" subtitle="Core implementation">
+        <div className="tech-stack"><span>Python</span><span>Pandas</span><span>NumPy</span><span>scikit-learn</span><span>Ridge</span><span>Random Forest</span><span>HistGradientBoosting</span><span>FastAPI</span><span>React</span><span>Recharts</span><span>SQLite</span></div>
+      </Panel>
+    </div>
+    <div className="boundary-card"><div className="boundary-icon"><ShieldAlert size={20} /></div><div><strong>Scientific and clinical boundary</strong><p>{disclaimer} It is not a live hospital census, hospital-specific forecast, individual patient prediction, validated clinical threshold, or automated bed-allocation system. The source file's Texas observations end on {prettyDate(overview.last_observation_date)}; a newer file name or metadata timestamp does not mean new observations exist.</p></div></div>
+  </>;
+}
+
+export default App;
