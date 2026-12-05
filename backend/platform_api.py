@@ -58,7 +58,7 @@ class UserRoleUpdateBody(BaseModel):
     role: str = Field(pattern="^(super_admin|staff|user)$")
 
 
-class ForecastBody:
+class ForecastBody(BaseModel):
     origin_date: date
 
 
