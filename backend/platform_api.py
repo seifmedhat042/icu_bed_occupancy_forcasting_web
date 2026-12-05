@@ -54,7 +54,11 @@ class UserCreateBody(BaseModel):
     role: str = Field(pattern="^(super_admin|staff|user)$")
 
 
-class ForecastBody(BaseModel):
+class UserRoleUpdateBody(BaseModel):
+    role: str = Field(pattern="^(super_admin|staff|user)$")
+
+
+class ForecastBody:
     origin_date: date
 
 
@@ -697,6 +701,50 @@ def create_user(payload: UserCreateBody, request: Request, user: User = Depends(
     _audit(db, user.id, "user_created", "user", str(item.id), {"role": item.role}, request.client.host if request.client else None)
     db.commit()
     return user_payload(item)
+
+
+@API.patch("/admin/users/{user_id}/role")
+def update_user_role(user_id: int, payload: UserRoleUpdateBody, request: Request,
+                     user: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    if target.id == user.id:
+        raise HTTPException(status_code=409, detail="You cannot change your own role.")
+
+    previous_role = target.role
+    if previous_role == payload.role:
+        return user_payload(target) | {"is_active": target.is_active, "previous_role": previous_role}
+
+    if target.is_active and previous_role == "super_admin" and payload.role != "super_admin":
+        active_admins = db.scalar(
+            select(func.count(User.id)).where(
+                User.role == "super_admin",
+                User.is_active.is_(True),
+            )
+        ) or 0
+        if active_admins <= 1:
+            raise HTTPException(
+                status_code=409,
+                detail="At least one active System Administrator must remain.",
+            )
+
+    target.role = payload.role
+    _audit(
+        db,
+        user.id,
+        "user_role_updated",
+        "user",
+        str(target.id),
+        {"previous_role": previous_role, "new_role": target.role},
+        request.client.host if request.client else None,
+    )
+    db.commit()
+    return user_payload(target) | {
+        "is_active": target.is_active,
+        "previous_role": previous_role,
+    }
 
 
 @API.get("/admin/audit-logs")
