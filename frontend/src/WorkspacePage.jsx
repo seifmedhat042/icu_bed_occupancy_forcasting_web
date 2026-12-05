@@ -27,6 +27,7 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [newUser, setNewUser] = useState({email:'',full_name:'',password:'',role:'staff'});
+  const [editingRole, setEditingRole] = useState({userId:null, role:''});
 
   const load = useCallback(async () => {
     setError('');
@@ -79,6 +80,27 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
   const markRead = async (id) => { await apiFetch(`/api/v1/notifications/${id}/read`,{method:'POST'}); await load(); };
   const createUser = async (e) => { e.preventDefault(); setBusy(true); setError(''); setMessage(''); try { const r=await apiFetch('/api/v1/admin/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(newUser)}); const b=await r.json(); if(!r.ok) throw new Error(b.detail || 'Could not create user'); setMessage(`Created ${roleTitles[b.role] || b.role} account: ${b.email}`); setNewUser({email:'',full_name:'',password:'',role:'staff'}); await load(); } catch(err){setError(err.message);} finally{setBusy(false);} };
 
+  const updateUserRole = async (userId) => {
+    if (editingRole.userId !== userId) return;
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const r = await apiFetch(`/api/v1/admin/users/${userId}/role`, {
+        method: 'PATCH',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({role: editingRole.role}),
+      });
+      const b = await r.json();
+      if (!r.ok) throw new Error(b.detail || 'Could not update user role');
+      setMessage(`Updated ${b.full_name || b.email} to ${roleTitles[b.role] || b.role}.`);
+      setEditingRole({userId:null,role:''});
+      await load();
+    } catch (err) {
+      setError(err.message || 'Could not update user role.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const isAdmin = user.role === 'super_admin';
   const roleLabel = isAdmin ? 'SYSTEM ADMINISTRATION' : 'ICU OPERATIONS MANAGEMENT';
   const pageDescription = isAdmin
@@ -116,9 +138,19 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
       <div className="notification-list">{notifications.items.map(n=><article key={n.id} className={`notification-item ${n.is_read?'read':''}`}><span className={`notification-mark ${n.kind}`}><Bell size={16}/></span><div><b>{n.title}</b><p>{n.message}</p><small>{new Date(n.created_at).toLocaleString()}</small></div>{!n.is_read && <button onClick={()=>markRead(n.id)} aria-label="Mark notification as read"><Check size={16}/></button>}</article>)}{!notifications.items.length && <p className="workspace-hint">No notifications yet.</p>}</div>
     </Section>
     {user.role === 'super_admin' && <div className="workspace-two-col">
-      <Section title="User & role administration" subtitle="Create demo accounts and assign backend-enforced RBAC roles." action={<span className="workspace-pill"><Shield size={13}/> SUPER ADMIN</span>}>
+      <Section title="User & role administration" subtitle="Create accounts and update backend-enforced RBAC roles." action={<span className="workspace-pill"><Shield size={13}/> SUPER ADMIN</span>}>
         <form className="admin-user-form" onSubmit={createUser}><input type="text" required placeholder="Full name" value={newUser.full_name} onChange={e=>setNewUser({...newUser,full_name:e.target.value})}/><input type="email" required placeholder="Email" value={newUser.email} onChange={e=>setNewUser({...newUser,email:e.target.value})}/><input type="password" minLength="10" required placeholder="Password (10+ characters)" value={newUser.password} onChange={e=>setNewUser({...newUser,password:e.target.value})}/><select value={newUser.role} onChange={e=>setNewUser({...newUser,role:e.target.value})}><option value="staff">ICU Operations Manager</option><option value="user">Clinical Viewer</option><option value="super_admin">System Administrator</option></select><button className="workspace-action" disabled={busy}>Create account</button></form>
-        <div className="workspace-table-wrap"><table className="workspace-table"><thead><tr><th>USER</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th></tr></thead><tbody>{users.map(u=><tr key={u.id}><td><b>{u.full_name}</b></td><td>{u.email}</td><td><span className="role-chip">{roleTitles[u.role] || u.role}</span></td><td>{u.is_active?'Active':'Disabled'}</td></tr>)}</tbody></table></div>
+        <div className="workspace-table-wrap"><table className="workspace-table admin-users-table"><thead><tr><th>USER</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{users.map(u=><tr key={u.id}><td><b>{u.full_name}</b></td><td>{u.email}</td><td>
+          {editingRole.userId === u.id ? <div className="admin-user-role-editor">
+            <select className="admin-role-select" aria-label={`Role for ${u.full_name}`} value={editingRole.role} onChange={e=>setEditingRole({...editingRole,role:e.target.value})}>
+              <option value="user">Clinical Viewer</option>
+              <option value="staff">ICU Operations Manager</option>
+              <option value="super_admin">System Administrator</option>
+            </select>
+            <button type="button" className="admin-role-save" disabled={busy || editingRole.role === u.role} onClick={()=>updateUserRole(u.id)}>Save</button>
+            <button type="button" className="admin-role-cancel" disabled={busy} onClick={()=>setEditingRole({userId:null,role:''})}>Cancel</button>
+          </div> : <span className="role-chip">{roleTitles[u.role] || u.role}</span>}
+        </td><td>{u.is_active?'Active':'Disabled'}</td><td>{u.id === user.id ? <span className="workspace-hint">Current account</span> : <button type="button" className="admin-role-edit-button" disabled={busy} onClick={()=>setEditingRole({userId:u.id,role:u.role})}>Edit role</button>}</td></tr>)}</tbody></table></div>
       </Section>
       <Section title="Audit trail" subtitle="Sensitive actions and administration events recorded by the API." action={<span className="workspace-pill">AUDIT LOG</span>}>
         <div className="audit-list">{audit.slice(0,12).map(a=><div key={a.id}><b>{a.action.replaceAll('_',' ')}</b><span>{a.entity_type} #{a.entity_id || '—'}</span><small>{new Date(a.created_at).toLocaleString()}</small></div>)}</div>
