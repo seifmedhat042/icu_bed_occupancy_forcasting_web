@@ -85,3 +85,6 @@ Sign in with the seeded demo accounts from `README.md`. Test all three roles, ru
 ## Local development remains unchanged
 
 Run `setup_windows.bat`, then `start_windows.bat`. Local mode continues to use the included SQLite demonstration database and the Vite development server.
+## Dependency file note
+
+The repository-root `requirements.txt` intentionally contains a flattened copy of `backend/requirements.txt`. Vercel reads the root file for its Python Function; do not replace it with a nested `-r backend/requirements.txt` include. If runtime dependencies change, update both files and keep their package pins in sync.
