@@ -16,7 +16,7 @@ import pandas as pd
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, File, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import and_, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .database import get_db, SessionLocal
@@ -56,6 +56,10 @@ class UserCreateBody(BaseModel):
 
 class UserRoleUpdateBody(BaseModel):
     role: str = Field(pattern="^(super_admin|staff|user)$")
+
+
+class AdminPasswordResetBody(BaseModel):
+    new_password: str = Field(min_length=10, max_length=128)
 
 
 class ForecastBody(BaseModel):
@@ -135,6 +139,12 @@ def current_user(request: Request, db: Session = Depends(get_db),
     user = db.get(User, user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Account is unavailable.")
+    try:
+        token_version = int(payload.get("ver", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if token_version != int(user.token_version or 0):
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
     return user
 
 
@@ -267,7 +277,7 @@ def login(payload: LoginBody, response: Response, request: Request, db: Session 
     db.add(RefreshToken(user_id=user.id, token_hash=hash_refresh_token(refresh), expires_at=token_expiry()))
     _audit(db, user.id, "login", "user", str(user.id), ip=request.client.host if request.client else None)
     db.commit()
-    access = create_access_token(user.id, user.role)
+    access = create_access_token(user.id, user.role, user.token_version)
     _set_auth_cookies(response, access, refresh)
     return {"user": user_payload(user), "message": "Signed in successfully."}
 
@@ -290,7 +300,7 @@ def register(payload: RegisterBody, response: Response, request: Request, db: Se
     _audit(db, user.id, "self_registered", "user", str(user.id),
            {"role": "user"}, request.client.host if request.client else None)
     db.commit()
-    _set_auth_cookies(response, create_access_token(user.id, user.role), refresh)
+    _set_auth_cookies(response, create_access_token(user.id, user.role, user.token_version), refresh)
     return {"user": user_payload(user), "message": "Account created successfully."}
 
 
@@ -310,7 +320,7 @@ def refresh_session(response: Response, icu_refresh: str | None = Cookie(default
     record.revoked_at = now
     replacement = new_refresh_token()
     db.add(RefreshToken(user_id=record.user_id, token_hash=hash_refresh_token(replacement), expires_at=token_expiry()))
-    access = create_access_token(record.user.id, record.user.role)
+    access = create_access_token(record.user.id, record.user.role, record.user.token_version)
     db.commit()
     _set_auth_cookies(response, access, replacement)
     return {"user": user_payload(record.user), "message": "Session renewed."}
@@ -465,7 +475,7 @@ def list_forecast_runs(page: int = Query(1, ge=1), page_size: int = Query(10, ge
                         "ridge_prediction_pct": r.ridge_prediction * 100, "naive_prediction_pct": r.naive_prediction * 100,
                         "actual_pct": r.actual_value * 100 if r.actual_value is not None else None,
                         "planning_band": r.planning_band, "created_at": r.created_at.isoformat(),
-                        "created_by": r.user.full_name} for r in rows],
+                        "created_by": r.user.full_name if r.user else "Deleted user"} for r in rows],
             "page": page, "page_size": page_size, "total": total, "pages": (total + page_size - 1) // page_size}
 
 
@@ -744,6 +754,107 @@ def update_user_role(user_id: int, payload: UserRoleUpdateBody, request: Request
     return user_payload(target) | {
         "is_active": target.is_active,
         "previous_role": previous_role,
+    }
+
+
+@API.delete("/admin/users/{user_id}")
+def delete_user(user_id: int, request: Request,
+                user: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if target.id == user.id:
+        raise HTTPException(status_code=409, detail="You cannot delete your own account.")
+
+    if target.is_active and target.role == "super_admin":
+        active_admins = db.scalar(
+            select(func.count(User.id)).where(
+                User.role == "super_admin",
+                User.is_active.is_(True),
+            )
+        ) or 0
+        if active_admins <= 1:
+            raise HTTPException(
+                status_code=409,
+                detail="At least one active System Administrator must remain.",
+            )
+
+    target_id = target.id
+    target_email = target.email
+    target_name = target.full_name
+    target_role = target.role
+
+    preserved_forecasts = db.scalar(
+        select(func.count(ForecastRun.id)).where(ForecastRun.user_id == target_id)
+    ) or 0
+    preserved_reports = db.scalar(
+        select(func.count(ReportJob.id)).where(ReportJob.user_id == target_id)
+    ) or 0
+
+    # Preserve operational history while removing the account's personal/login record.
+    db.execute(update(ForecastRun).where(ForecastRun.user_id == target_id).values(user_id=None))
+    db.execute(update(ReportJob).where(ReportJob.user_id == target_id).values(user_id=None))
+    db.execute(update(Dataset).where(Dataset.uploaded_by_id == target_id).values(uploaded_by_id=None))
+    db.execute(update(AuditLog).where(AuditLog.user_id == target_id).values(user_id=None))
+
+    # Refresh tokens and notifications are deleted with the User relationships.
+    db.delete(target)
+    db.flush()
+    manager.connections.pop(target_id, None)
+    _audit(
+        db,
+        user.id,
+        "user_deleted",
+        "user",
+        str(target_id),
+        {
+            "deleted_email": target_email,
+            "deleted_full_name": target_name,
+            "deleted_role": target_role,
+            "preserved_forecast_runs": preserved_forecasts,
+            "preserved_report_jobs": preserved_reports,
+        },
+        request.client.host if request.client else None,
+    )
+    db.commit()
+    return {
+        "message": "User account deleted.",
+        "preserved_forecast_runs": preserved_forecasts,
+        "preserved_report_jobs": preserved_reports,
+    }
+
+
+@API.post("/admin/users/{user_id}/reset-password")
+def admin_reset_password(user_id: int, payload: AdminPasswordResetBody, request: Request,
+                         user: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if target.id == user.id:
+        raise HTTPException(
+            status_code=409,
+            detail="Use the account password-change screen to change your own password.",
+        )
+
+    target.password_hash = hash_password(payload.new_password)
+    target.token_version = int(target.token_version or 0) + 1
+    now = utcnow()
+    for token in target.refresh_tokens:
+        token.revoked_at = now
+
+    _audit(
+        db,
+        user.id,
+        "user_password_reset",
+        "user",
+        str(target.id),
+        {"email": target.email},
+        request.client.host if request.client else None,
+    )
+    db.commit()
+    return {
+        "message": "Password reset successfully. The user must sign in again with the new password.",
+        "user": user_payload(target),
     }
 
 

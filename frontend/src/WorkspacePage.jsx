@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, Bell, Check, ChevronLeft, ChevronRight, CloudUpload, Database, Download, FileBarChart, FileClock, RefreshCw, Shield, Users, Wifi } from 'lucide-react';
+import { Activity, Bell, Check, ChevronLeft, ChevronRight, CloudUpload, Database, Download, FileBarChart, FileClock, KeyRound, RefreshCw, Shield, Trash2, Users, Wifi } from 'lucide-react';
 
 const dateLabel = (v) => v ? new Date(`${v}T00:00:00`).toLocaleDateString('en-US', {month:'short',day:'numeric',year:'numeric'}) : '—';
 const fmt = (v, d=2) => v == null ? '—' : Number(v).toFixed(d);
@@ -28,6 +28,7 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
   const [error, setError] = useState('');
   const [newUser, setNewUser] = useState({email:'',full_name:'',password:'',role:'staff'});
   const [editingRole, setEditingRole] = useState({userId:null, role:''});
+  const [resettingPassword, setResettingPassword] = useState({userId:null,password:'',confirmPassword:''});
 
   const load = useCallback(async () => {
     setError('');
@@ -101,6 +102,53 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
     }
   };
 
+  const deleteUser = async (target) => {
+    const confirmed = window.confirm(
+      `Delete the account for ${target.full_name} (${target.email})? This removes their login, sessions, and notifications. Existing forecasts and reports are retained as historical records.`
+    );
+    if (!confirmed) return;
+
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const r = await apiFetch(`/api/v1/admin/users/${target.id}`, {method:'DELETE'});
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(b.detail || 'Could not delete account');
+      setMessage(`Deleted ${target.full_name}'s account. Historical forecasts and reports were retained.`);
+      if (editingRole.userId === target.id) setEditingRole({userId:null,role:''});
+      if (resettingPassword.userId === target.id) setResettingPassword({userId:null,password:'',confirmPassword:''});
+      await load();
+    } catch (err) {
+      setError(err.message || 'Could not delete account.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetUserPassword = async (e, userId) => {
+    e.preventDefault();
+    if (resettingPassword.password !== resettingPassword.confirmPassword) {
+      setError('The new password and confirmation do not match.');
+      return;
+    }
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const r = await apiFetch(`/api/v1/admin/users/${userId}/reset-password`, {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({new_password: resettingPassword.password}),
+      });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(b.detail || 'Could not reset password');
+      setMessage(`Password reset for ${b.user?.full_name || 'the selected account'}. Share the new temporary password with that user through a secure channel.`);
+      setResettingPassword({userId:null,password:'',confirmPassword:''});
+      await load();
+    } catch (err) {
+      setError(err.message || 'Could not reset password.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const isAdmin = user.role === 'super_admin';
   const roleLabel = isAdmin ? 'SYSTEM ADMINISTRATION' : 'ICU OPERATIONS MANAGEMENT';
   const pageDescription = isAdmin
@@ -138,7 +186,7 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
       <div className="notification-list">{notifications.items.map(n=><article key={n.id} className={`notification-item ${n.is_read?'read':''}`}><span className={`notification-mark ${n.kind}`}><Bell size={16}/></span><div><b>{n.title}</b><p>{n.message}</p><small>{new Date(n.created_at).toLocaleString()}</small></div>{!n.is_read && <button onClick={()=>markRead(n.id)} aria-label="Mark notification as read"><Check size={16}/></button>}</article>)}{!notifications.items.length && <p className="workspace-hint">No notifications yet.</p>}</div>
     </Section>
     {user.role === 'super_admin' && <div className="workspace-two-col">
-      <Section title="User & role administration" subtitle="Create accounts and update backend-enforced RBAC roles." action={<span className="workspace-pill"><Shield size={13}/> SUPER ADMIN</span>}>
+      <Section title="User & role administration" subtitle="Create accounts, manage roles, reset passwords, and remove access when needed." action={<span className="workspace-pill"><Shield size={13}/> SUPER ADMIN</span>}>
         <form className="admin-user-form" onSubmit={createUser}><input type="text" required placeholder="Full name" value={newUser.full_name} onChange={e=>setNewUser({...newUser,full_name:e.target.value})}/><input type="email" required placeholder="Email" value={newUser.email} onChange={e=>setNewUser({...newUser,email:e.target.value})}/><input type="password" minLength="10" required placeholder="Password (10+ characters)" value={newUser.password} onChange={e=>setNewUser({...newUser,password:e.target.value})}/><select value={newUser.role} onChange={e=>setNewUser({...newUser,role:e.target.value})}><option value="staff">ICU Operations Manager</option><option value="user">Clinical Viewer</option><option value="super_admin">System Administrator</option></select><button className="workspace-action" disabled={busy}>Create account</button></form>
         <div className="workspace-table-wrap"><table className="workspace-table admin-users-table"><thead><tr><th>USER</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{users.map(u=><tr key={u.id}><td><b>{u.full_name}</b></td><td>{u.email}</td><td>
           {editingRole.userId === u.id ? <div className="admin-user-role-editor">
@@ -150,7 +198,22 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
             <button type="button" className="admin-role-save" disabled={busy || editingRole.role === u.role} onClick={()=>updateUserRole(u.id)}>Save</button>
             <button type="button" className="admin-role-cancel" disabled={busy} onClick={()=>setEditingRole({userId:null,role:''})}>Cancel</button>
           </div> : <span className="role-chip">{roleTitles[u.role] || u.role}</span>}
-        </td><td>{u.is_active?'Active':'Disabled'}</td><td>{u.id === user.id ? <span className="workspace-hint">Current account</span> : <button type="button" className="admin-role-edit-button" disabled={busy} onClick={()=>setEditingRole({userId:u.id,role:u.role})}>Edit role</button>}</td></tr>)}</tbody></table></div>
+        </td><td>{u.is_active?'Active':'Disabled'}</td><td>
+          {u.id === user.id ? <span className="workspace-hint">Current account</span> : <>
+            <div className="admin-user-actions">
+              <button type="button" className="admin-role-edit-button" disabled={busy} onClick={()=>setEditingRole({userId:u.id,role:u.role})}>Edit role</button>
+              <button type="button" className="admin-user-reset-button" disabled={busy} onClick={()=>setResettingPassword({userId:u.id,password:'',confirmPassword:''})}><KeyRound size={12}/> Reset password</button>
+              <button type="button" className="admin-user-delete-button" disabled={busy} onClick={()=>deleteUser(u)}><Trash2 size={12}/> Delete</button>
+            </div>
+            {resettingPassword.userId === u.id && <form className="admin-password-reset" onSubmit={e=>resetUserPassword(e,u.id)}>
+              <input type="password" required minLength={10} maxLength={128} autoComplete="new-password" placeholder="New temporary password (10+)" value={resettingPassword.password} onChange={e=>setResettingPassword({...resettingPassword,password:e.target.value})}/>
+              <input type="password" required minLength={10} maxLength={128} autoComplete="new-password" placeholder="Confirm temporary password" value={resettingPassword.confirmPassword} onChange={e=>setResettingPassword({...resettingPassword,confirmPassword:e.target.value})}/>
+              <div className="admin-password-reset-actions">
+                <button type="submit" className="admin-role-save" disabled={busy}>Set password</button>
+                <button type="button" className="admin-role-cancel" disabled={busy} onClick={()=>setResettingPassword({userId:null,password:'',confirmPassword:''})}>Cancel</button>
+              </div>
+            </form>}
+          </>}</td></tr>)}</tbody></table></div>
       </Section>
       <Section title="Audit trail" subtitle="Sensitive actions and administration events recorded by the API." action={<span className="workspace-pill">AUDIT LOG</span>}>
         <div className="audit-list">{audit.slice(0,12).map(a=><div key={a.id}><b>{a.action.replaceAll('_',' ')}</b><span>{a.entity_type} #{a.entity_id || '—'}</span><small>{new Date(a.created_at).toLocaleString()}</small></div>)}</div>

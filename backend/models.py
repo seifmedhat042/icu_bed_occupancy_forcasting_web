@@ -18,6 +18,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(512))
     role: Mapped[str] = mapped_column(String(32), index=True, default="user")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     forecast_runs: Mapped[list["ForecastRun"]] = relationship(back_populates="user")
@@ -112,7 +113,7 @@ class BacktestPrediction(Base):
 class ForecastRun(Base):
     __tablename__ = "forecast_runs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     model_id: Mapped[int] = mapped_column(ForeignKey("model_registry.id"), index=True)
     dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id"), index=True)
     origin_date: Mapped[date] = mapped_column(Date, index=True)
@@ -123,7 +124,7 @@ class ForecastRun(Base):
     staffed_beds: Mapped[float | None] = mapped_column(Float, nullable=True)
     planning_band: Mapped[str] = mapped_column(String(100), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-    user: Mapped[User] = relationship(back_populates="forecast_runs")
+    user: Mapped[User | None] = relationship(back_populates="forecast_runs")
     model: Mapped[ModelRegistry] = relationship(back_populates="forecast_runs")
 
 
@@ -142,7 +143,7 @@ class Notification(Base):
 class ReportJob(Base):
     __tablename__ = "report_jobs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(30), default="queued", index=True)
     report_type: Mapped[str] = mapped_column(String(80), default="forecast_history")
     file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -150,7 +151,7 @@ class ReportJob(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    user: Mapped[User] = relationship(back_populates="report_jobs")
+    user: Mapped[User | None] = relationship(back_populates="report_jobs")
 
 
 class AuditLog(Base):

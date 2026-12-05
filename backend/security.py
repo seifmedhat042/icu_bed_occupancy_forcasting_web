@@ -32,9 +32,9 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, role: str) -> str:
+def create_access_token(user_id: int, role: str, token_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
-    payload = {"sub": str(user_id), "role": role, "iat": now, "exp": now + timedelta(minutes=ACCESS_MINUTES), "type": "access"}
+    payload = {"sub": str(user_id), "role": role, "ver": int(token_version), "iat": now, "exp": now + timedelta(minutes=ACCESS_MINUTES), "type": "access"}
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
