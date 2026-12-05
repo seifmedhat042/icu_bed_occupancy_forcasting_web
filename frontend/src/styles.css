@@ -227,3 +227,31 @@ h1, h2, h3, p { margin-top: 0; }
   border-radius: 6px; background: #0a1a2b; color: #d8e8f5; font: 8px Inter,system-ui,sans-serif;
 }
 .admin-user-role-editor { display: flex; align-items: center; gap: 5px; }
+
+
+/* Super-admin user deletion and password reset controls. */
+.admin-users-table { min-width: 900px; }
+.admin-user-actions { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+.admin-user-reset-button, .admin-user-delete-button {
+  min-height:27px; display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  padding:0 8px; border:1px solid rgba(111,174,235,.22); border-radius:6px;
+  background:rgba(111,174,235,.07); color:#9bcaff;
+  font:700 8px Inter,system-ui,sans-serif; white-space:nowrap; cursor:pointer;
+}
+.admin-user-reset-button:hover { background:rgba(111,174,235,.15); }
+.admin-user-delete-button {
+  border-color:rgba(248,113,113,.24); background:rgba(248,113,113,.07); color:#ffaaaa;
+}
+.admin-user-delete-button:hover { background:rgba(248,113,113,.15); }
+.admin-user-reset-button:disabled, .admin-user-delete-button:disabled { opacity:.45; cursor:not-allowed; }
+.admin-password-reset {
+  display:grid; gap:6px; min-width:190px; margin-top:8px; padding:9px;
+  border:1px solid rgba(111,174,235,.16); border-radius:7px; background:rgba(111,174,235,.035);
+}
+.admin-password-reset input {
+  width:100%; min-width:0; height:29px; padding:0 8px;
+  border:1px solid rgba(155,180,210,.17); border-radius:6px;
+  outline:0; background:#0a1a2b; color:#d8e8f5; font:8px Inter,system-ui,sans-serif;
+}
+.admin-password-reset input:focus { border-color:rgba(111,174,235,.5); }
+.admin-password-reset-actions { display:flex; gap:5px; }
