@@ -417,14 +417,24 @@ def test_44_scenario_simulator_returns_transparent_comparison(client):
     response = client.post("/api/v1/scenarios/simulate", json={
         "origin_date": "2024-04-13",
         "admissions_change_pct": 20,
-        "staffed_beds_scenario": staffed_beds,
+        "staffed_beds_baseline": 30,
+        "staffed_beds_scenario": 40,
         "average_los_change_pct": 10,
         "discharges_change_pct": -10,
     })
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["target_date"] == "2024-04-20"
+    assert body["baseline"]["staffed_beds"] == 30
+    assert body["scenario"]["staffed_beds"] == 40
     assert body["scenario"]["utilization_pct"] > body["baseline"]["utilization_pct"]
+    capacity_only = client.post("/api/v1/scenarios/simulate", json={
+        "origin_date": "2024-04-13",
+        "staffed_beds_baseline": 30,
+        "staffed_beds_scenario": 40,
+    })
+    assert capacity_only.status_code == 200, capacity_only.text
+    assert capacity_only.json()["scenario"]["utilization_pct"] < capacity_only.json()["baseline"]["utilization_pct"]
     assert "not re-fitted" in body["method"]
 
 
