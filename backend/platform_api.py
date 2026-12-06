@@ -20,8 +20,8 @@ from sqlalchemy import and_, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .database import get_db, SessionLocal
-from .models import (AuditLog, BacktestPrediction, DailyObservation, Dataset, ForecastRun,
-                     ModelRegistry, Notification, RefreshToken, ReportJob, User, utcnow)
+from .models import (AlertSettings, AuditLog, BacktestPrediction, DailyObservation, Dataset, ForecastRun,
+                     ModelRegistry, Notification, OccupancyAlert, RefreshToken, ReportJob, User, utcnow)
 from .security import (ACCESS_MINUTES, SECRET_KEY, create_access_token, decode_access_token,
                        hash_password, hash_refresh_token, new_refresh_token, token_expiry,
                        verify_password)
@@ -64,6 +64,21 @@ class AdminPasswordResetBody(BaseModel):
 
 class ForecastBody(BaseModel):
     origin_date: date
+
+
+class AlertSettingsBody(BaseModel):
+    warning_pct: float = Field(ge=0, le=100)
+    critical_pct: float = Field(ge=0, le=100)
+    high_risk_pct: float = Field(ge=0, le=100)
+
+
+class ScenarioBody(BaseModel):
+    origin_date: date
+    admissions_change_pct: float = Field(default=0, ge=-100, le=500)
+    staffed_beds_baseline: float | None = Field(default=None, gt=0, le=100000)
+    staffed_beds_scenario: float | None = Field(default=None, gt=0, le=100000)
+    average_los_change_pct: float = Field(default=0, ge=-90, le=500)
+    discharges_change_pct: float = Field(default=0, ge=-90, le=500)
 
 
 class PasswordChangeBody(BaseModel):
@@ -364,6 +379,149 @@ def health(db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail="Database health check failed.") from exc
 
 
+
+
+DEFAULT_ALERT_SETTINGS = {
+    "warning_pct": 70.0,
+    "critical_pct": 85.0,
+    "high_risk_pct": 95.0,
+}
+
+
+def _alert_settings_payload(settings: AlertSettings | None) -> dict[str, Any]:
+    if settings is None:
+        return dict(DEFAULT_ALERT_SETTINGS)
+    return {
+        "warning_pct": float(settings.warning_pct),
+        "critical_pct": float(settings.critical_pct),
+        "high_risk_pct": float(settings.high_risk_pct),
+        "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
+    }
+
+
+def _alert_severity(utilization: float, settings: AlertSettings | dict[str, Any]) -> str:
+    """Return a configurable operational severity; input utilization is a 0-1 ratio."""
+    values = _alert_settings_payload(settings) if isinstance(settings, AlertSettings) else settings
+    percentage = float(utilization) * 100.0
+    # The highest band is strictly above its configured threshold, matching the
+    # documented example in which 85–95% is Critical and >95% is High Risk.
+    if percentage > float(values["high_risk_pct"]):
+        return "High Risk"
+    if percentage >= float(values["critical_pct"]):
+        return "Critical"
+    if percentage >= float(values["warning_pct"]):
+        return "Warning"
+    return "Normal"
+
+
+def _alert_payload(item: OccupancyAlert) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "forecast_origin": item.forecast_origin.isoformat(),
+        "target_date": item.target_date.isoformat(),
+        "predicted_utilization_pct": round(item.predicted_utilization * 100, 2),
+        "threshold_pct": item.threshold_pct,
+        "severity": item.severity,
+        "status": item.status,
+        "message": item.message,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+        "acknowledged_at": item.acknowledged_at.isoformat() if item.acknowledged_at else None,
+        "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+    }
+
+
+def _record_occupancy_alert(
+    db: Session,
+    user_id: int,
+    dataset_id: int,
+    origin_date: date,
+    target_date: date,
+    predicted_utilization: float,
+) -> tuple[OccupancyAlert | None, Notification | None]:
+    settings = db.get(AlertSettings, 1)
+    values = _alert_settings_payload(settings)
+    severity = _alert_severity(predicted_utilization, values)
+    alert = db.scalar(select(OccupancyAlert).where(
+        OccupancyAlert.dataset_id == dataset_id,
+        OccupancyAlert.forecast_origin == origin_date,
+        OccupancyAlert.target_date == target_date,
+    ))
+    if severity == "Normal":
+        if alert is None:
+            return None, None
+        # Preserve the history row but stop showing a stale active warning
+        # when a refreshed forecast falls back below the configured threshold.
+        alert.predicted_utilization = float(predicted_utilization)
+        alert.threshold_pct = float(values["warning_pct"])
+        alert.severity = "Normal"
+        alert.status = "resolved"
+        alert.resolved_at = alert.resolved_at or utcnow()
+        alert.message = (
+            f"Forecast occupancy is now {predicted_utilization * 100:.1f}% on "
+            f"{target_date.isoformat()}, below the configured warning threshold "
+            f"of {values['warning_pct']:.1f}%."
+        )
+        db.flush()
+        return alert, None
+
+    threshold_pct = float(values["high_risk_pct"] if severity == "High Risk"
+                          else values["critical_pct"] if severity == "Critical"
+                          else values["warning_pct"])
+    message = (
+        f"{severity} Occupancy Risk: ICU occupancy is forecast at "
+        f"{predicted_utilization * 100:.1f}% on {target_date.isoformat()} "
+        f"(the model's +7-day forecast target). Review capacity and staffing plans."
+    )
+    is_new = alert is None
+    if is_new:
+        alert = OccupancyAlert(
+            dataset_id=dataset_id,
+            forecast_origin=origin_date,
+            target_date=target_date,
+            predicted_utilization=float(predicted_utilization),
+            threshold_pct=threshold_pct,
+            severity=severity,
+            status="open",
+            message=message,
+        )
+        db.add(alert)
+    else:
+        previous_severity = alert.severity
+        alert.predicted_utilization = float(predicted_utilization)
+        alert.threshold_pct = threshold_pct
+        alert.severity = severity
+        alert.message = message
+        # Re-open only when the situation becomes more severe after an earlier
+        # acknowledgement/resolution; otherwise preserve the staff workflow.
+        rank = {"Normal": 0, "Warning": 1, "Critical": 2, "High Risk": 3}
+        if rank.get(severity, 0) > rank.get(previous_severity, 0):
+            alert.status = "open"
+            alert.acknowledged_at = None
+            alert.resolved_at = None
+    db.flush()
+    note = None
+    if is_new:
+        note = add_notification(db, user_id, f"{severity} occupancy warning", message, "warning")
+    return alert, note
+
+
+def _settings_are_ordered(payload: AlertSettingsBody) -> bool:
+    return 0 <= payload.warning_pct < payload.critical_pct < payload.high_risk_pct <= 100
+
+
+def _latest_archive_forecast(db: Session) -> tuple[dict[str, Any], Dataset]:
+    from . import main as main_module
+    dataset = db.scalar(select(Dataset).where(Dataset.state == "TX").order_by(Dataset.id))
+    if not dataset or not dataset.end_date:
+        raise HTTPException(status_code=503, detail="No Texas dataset is available.")
+    model_row = db.scalar(select(ModelRegistry).where(ModelRegistry.is_selected.is_(True)))
+    if not model_row:
+        raise HTTPException(status_code=503, detail="The selected forecast model is not registered.")
+    meta = json.loads(model_row.metadata_json or "{}")
+    forecast = _forecast_from_db(db, dataset.end_date, main_module.MODEL, meta)
+    return forecast, dataset
+
+
 @API.get("/dashboard")
 def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
     dataset = db.scalar(select(Dataset).where(Dataset.state == "TX").order_by(Dataset.id))
@@ -443,12 +601,247 @@ async def create_forecast(payload: ForecastBody, request: Request, background_ta
                       planning_band=result["planning_band"])
     db.add(run)
     db.flush()
+    alert, alert_note = _record_occupancy_alert(
+        db, user.id, dataset_id, payload.origin_date,
+        date.fromisoformat(result["target_date"]), float(result["prediction"]),
+    )
     note = add_notification(db, user.id, "Forecast completed", f"Your +7-day forecast for {result['target_date']} is ready.", "success")
     _audit(db, user.id, "forecast_created", "forecast_run", str(run.id), {"origin_date": result["origin_date"], "target_date": result["target_date"]}, request.client.host if request.client else None)
     db.commit()
-    result.update({"run_id": run.id, "created_at": run.created_at.isoformat()})
+    result.update({"run_id": run.id, "created_at": run.created_at.isoformat(),
+                   "alert": _alert_payload(alert) if alert else None})
     background_tasks.add_task(_notify_after_response, user.id, notification_payload(note))
+    if alert_note:
+        background_tasks.add_task(_notify_after_response, user.id, notification_payload(alert_note))
     return result
+
+
+
+
+@API.get("/alerts/settings")
+def get_alert_settings(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return _alert_settings_payload(db.get(AlertSettings, 1))
+
+
+@API.put("/alerts/settings")
+def update_alert_settings(payload: AlertSettingsBody, request: Request,
+                          user: User = Depends(require_roles("super_admin", "staff")),
+                          db: Session = Depends(get_db)):
+    if not _settings_are_ordered(payload):
+        raise HTTPException(status_code=422, detail="Thresholds must be ordered: warning < critical < high risk.")
+    settings = db.get(AlertSettings, 1)
+    if settings is None:
+        settings = AlertSettings(id=1)
+        db.add(settings)
+    settings.warning_pct = payload.warning_pct
+    settings.critical_pct = payload.critical_pct
+    settings.high_risk_pct = payload.high_risk_pct
+    settings.updated_at = utcnow()
+    _audit(db, user.id, "alert_thresholds_updated", "alert_settings", "1", payload.model_dump(),
+           request.client.host if request.client else None)
+    db.commit()
+    return _alert_settings_payload(settings)
+
+
+
+
+@API.post("/alerts/evaluate")
+def evaluate_latest_alert(background_tasks: BackgroundTasks, request: Request,
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Evaluate the most recent archived origin against the current shared thresholds."""
+    forecast, dataset = _latest_archive_forecast(db)
+    alert, note = _record_occupancy_alert(
+        db, user.id, dataset.id, date.fromisoformat(forecast["origin_date"]),
+        date.fromisoformat(forecast["target_date"]), float(forecast["prediction"]),
+    )
+    _audit(db, user.id, "occupancy_alert_evaluated", "occupancy_alert",
+           str(alert.id) if alert else None,
+           {"origin_date": forecast["origin_date"], "target_date": forecast["target_date"],
+            "severity": alert.severity if alert else "Normal"},
+           request.client.host if request.client else None)
+    db.commit()
+    if note:
+        background_tasks.add_task(_notify_after_response, user.id, notification_payload(note))
+    return {
+        "alert": _alert_payload(alert) if alert else None,
+        "severity": alert.severity if alert else "Normal",
+        "forecast": {
+            "origin_date": forecast["origin_date"],
+            "target_date": forecast["target_date"],
+            "horizon_days": forecast["horizon_days"],
+            "utilization_pct": forecast["prediction_pct"],
+        },
+        "message": ("Forecast is below the configured warning threshold; the previous alert is retained as resolved."
+                    if alert and alert.severity == "Normal"
+                    else "An alert was created or refreshed." if alert
+                    else "Forecast is below the configured warning threshold."),
+    }
+
+@API.get("/alerts/history")
+def alert_history(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                  status: str | None = Query(None, pattern="^(open|acknowledged|resolved)$"),
+                  severity: str | None = Query(None, pattern="^(Normal|Warning|Critical|High Risk)$"),
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    query = select(OccupancyAlert).order_by(desc(OccupancyAlert.created_at))
+    if status:
+        query = query.where(OccupancyAlert.status == status)
+    if severity:
+        query = query.where(OccupancyAlert.severity == severity)
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(query.offset((page - 1) * page_size).limit(page_size)).all()
+    counts = {
+        "open": db.scalar(select(func.count(OccupancyAlert.id)).where(OccupancyAlert.status == "open")) or 0,
+        "acknowledged": db.scalar(select(func.count(OccupancyAlert.id)).where(OccupancyAlert.status == "acknowledged")) or 0,
+        "resolved": db.scalar(select(func.count(OccupancyAlert.id)).where(OccupancyAlert.status == "resolved")) or 0,
+    }
+    return {"items": [_alert_payload(item) for item in rows], "page": page, "page_size": page_size,
+            "total": total, "pages": (total + page_size - 1) // page_size, "counts": counts}
+
+
+@API.post("/alerts/{alert_id}/acknowledge")
+def acknowledge_alert(alert_id: int, request: Request,
+                      user: User = Depends(require_roles("super_admin", "staff")),
+                      db: Session = Depends(get_db)):
+    item = db.get(OccupancyAlert, alert_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Alert not found.")
+    if item.status == "resolved":
+        raise HTTPException(status_code=409, detail="A resolved alert cannot be acknowledged.")
+    item.status = "acknowledged"
+    item.acknowledged_at = utcnow()
+    _audit(db, user.id, "occupancy_alert_acknowledged", "occupancy_alert", str(item.id),
+           {"severity": item.severity}, request.client.host if request.client else None)
+    db.commit()
+    return _alert_payload(item)
+
+
+@API.post("/alerts/{alert_id}/resolve")
+def resolve_alert(alert_id: int, request: Request,
+                  user: User = Depends(require_roles("super_admin", "staff")),
+                  db: Session = Depends(get_db)):
+    item = db.get(OccupancyAlert, alert_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Alert not found.")
+    item.status = "resolved"
+    item.resolved_at = utcnow()
+    _audit(db, user.id, "occupancy_alert_resolved", "occupancy_alert", str(item.id),
+           {"severity": item.severity}, request.client.host if request.client else None)
+    db.commit()
+    return _alert_payload(item)
+
+
+@API.post("/scenarios/simulate")
+def simulate_scenario(payload: ScenarioBody, user: User = Depends(current_user),
+                      db: Session = Depends(get_db)):
+    from . import main as main_module
+    model_row = db.scalar(select(ModelRegistry).where(ModelRegistry.is_selected.is_(True)))
+    if not model_row:
+        raise HTTPException(status_code=503, detail="The selected forecast model is not registered.")
+    meta = json.loads(model_row.metadata_json or "{}")
+    baseline = _forecast_from_db(db, payload.origin_date, main_module.MODEL, meta)
+    observed_beds = baseline.get("staffed_beds_at_origin")
+    current_beds = float(payload.staffed_beds_baseline or observed_beds or 0)
+    if current_beds <= 0:
+        raise HTTPException(status_code=422, detail="Enter a valid current staffed-bed count for scenario analysis.")
+    scenario_beds = float(payload.staffed_beds_scenario or current_beds)
+    estimated_current_occupied = float(baseline["prediction"]) * current_beds
+
+    # Transparent pressure adjustment, not a second ML prediction:
+    # admissions and length-of-stay increases raise demand; more discharges
+    # relieve pressure. The staffed-bed input changes the denominator.
+    admissions_factor = 1.0 + payload.admissions_change_pct / 100.0
+    los_factor = 1.0 + payload.average_los_change_pct / 100.0
+    discharge_factor = 1.0 + payload.discharges_change_pct / 100.0
+    demand_multiplier = admissions_factor * los_factor / discharge_factor
+    scenario_occupied = estimated_current_occupied * demand_multiplier
+    scenario_utilization = scenario_occupied / scenario_beds
+    baseline_pct = float(baseline["prediction_pct"])
+    scenario_pct = scenario_utilization * 100.0
+    return {
+        "origin_date": baseline["origin_date"],
+        "target_date": baseline["target_date"],
+        "horizon_days": baseline["horizon_days"],
+        "baseline": {
+            "utilization_pct": baseline_pct,
+            "staffed_beds": float(current_beds),
+            "estimated_occupied_beds": estimated_current_occupied,
+        },
+        "scenario": {
+            "utilization_pct": scenario_pct,
+            "staffed_beds": scenario_beds,
+            "estimated_occupied_beds": scenario_occupied,
+        },
+        "change_pp": scenario_pct - baseline_pct,
+        "assumptions": {
+            "admissions_change_pct": payload.admissions_change_pct,
+            "average_los_change_pct": payload.average_los_change_pct,
+            "discharges_change_pct": payload.discharges_change_pct,
+            "baseline_capacity_beds": current_beds,
+            "capacity_beds": scenario_beds,
+        },
+        "method": "Transparent proportional what-if adjustment around the existing Ridge +7-day forecast; the trained ML model is not re-fitted or re-predicted with synthetic patient-level data.",
+        "warning": "Planning approximation only. It is not a validated clinical model, patient-level simulation, or automatic bed/staffing decision.",
+    }
+
+
+@API.get("/insights")
+def smart_insights(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    forecast, dataset = _latest_archive_forecast(db)
+    settings = _alert_settings_payload(db.get(AlertSettings, 1))
+    severity = _alert_severity(float(forecast["prediction"]), settings)
+    predicted_pct = float(forecast["prediction_pct"])
+    staffed_beds = float(forecast["staffed_beds_at_origin"] or 0)
+    occupied_beds = predicted_pct / 100.0 * staffed_beds if staffed_beds > 0 else None
+    warning_pct = float(settings["warning_pct"])
+    required_capacity = (int(np.ceil(occupied_beds / (warning_pct / 100.0)))
+                         if occupied_beds is not None and warning_pct > 0 else None)
+    additional_beds = (max(0, required_capacity - int(np.floor(staffed_beds)))
+                       if required_capacity is not None else None)
+    if severity == "Normal":
+        message = (f"The +{forecast['horizon_days']}-day forecast ({predicted_pct:.1f}%) remains below "
+                   f"the configured warning threshold ({warning_pct:.1f}%). Continue routine capacity review.")
+    else:
+        message = (f"{severity} pressure is forecast for {forecast['target_date']} at the +"
+                   f"{forecast['horizon_days']}-day target ({predicted_pct:.1f}%). Review staffed capacity, "
+                   "bed availability and staffing plans before that date.")
+    recommendations = [{
+        "priority": "high" if severity in {"Critical", "High Risk"} else "medium" if severity == "Warning" else "routine",
+        "title": "Review projected ICU capacity",
+        "message": message,
+    }]
+    if additional_beds is not None and additional_beds > 0:
+        recommendations.append({
+            "priority": "medium",
+            "title": "Study a capacity buffer",
+            "message": (f"At the configured {warning_pct:.1f}% planning threshold, approximately "
+                        f"{additional_beds} additional staffed beds would be needed to cover the "
+                        "projected occupied-bed estimate. Treat this as a planning estimate, not a directive."),
+        })
+    recommendations.append({
+        "priority": "info",
+        "title": "Forecast timing",
+        "message": (f"The available model produces one forecast point for {forecast['target_date']} "
+                    f"({forecast['horizon_days']} days after origin {forecast['origin_date']}); it does not "
+                    "provide a daily 3-day trajectory."),
+    })
+    return {
+        "forecast": {
+            "origin_date": forecast["origin_date"],
+            "target_date": forecast["target_date"],
+            "horizon_days": forecast["horizon_days"],
+            "utilization_pct": predicted_pct,
+            "severity": severity,
+        },
+        "capacity": {
+            "staffed_beds_at_origin": staffed_beds or None,
+            "estimated_occupied_beds": occupied_beds,
+            "configured_warning_pct": warning_pct,
+            "estimated_required_beds": required_capacity,
+            "estimated_additional_beds_to_review": additional_beds,
+        },
+        "recommendations": recommendations,
+        "limitations": "Based on retrospective Texas state-level data, not live hospital census data. Recommendations are operational planning support only.",
+    }
 
 
 async def _notify_after_response(user_id: int, payload: dict[str, Any]) -> None:

@@ -164,3 +164,38 @@ class AuditLog(Base):
     details: Mapped[str] = mapped_column(Text, default="{}")
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class AlertSettings(Base):
+    """Shared hospital-level occupancy thresholds used by the alert engine."""
+
+    __tablename__ = "alert_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    warning_pct: Mapped[float] = mapped_column(Float, default=70.0)
+    critical_pct: Mapped[float] = mapped_column(Float, default=85.0)
+    high_risk_pct: Mapped[float] = mapped_column(Float, default=95.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class OccupancyAlert(Base):
+    """A shared, auditable warning generated from a saved +7-day forecast."""
+
+    __tablename__ = "occupancy_alerts"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "forecast_origin", "target_date", name="uq_occupancy_alert_forecast"),
+        Index("ix_occupancy_alert_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), index=True)
+    forecast_origin: Mapped[date] = mapped_column(Date, index=True)
+    target_date: Mapped[date] = mapped_column(Date, index=True)
+    predicted_utilization: Mapped[float] = mapped_column(Float)
+    threshold_pct: Mapped[float] = mapped_column(Float)
+    severity: Mapped[str] = mapped_column(String(24), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="open", index=True)
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

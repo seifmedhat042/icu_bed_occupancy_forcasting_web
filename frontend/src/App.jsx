@@ -4,7 +4,7 @@ import {
   CalendarDays, CheckCircle2, ChevronDown, CircleHelp, Clock3, Database, Download,
   FileText, Gauge, HeartPulse, Info, LayoutDashboard, LineChart as LineIcon,
   Menu, Microscope, Play, RefreshCw, ShieldAlert, Sparkles, Target, TrendingUp,
-  X, Zap, Bell, LogOut
+  X, Zap, Bell, LogOut, SlidersHorizontal, Lightbulb, Check, AlertTriangle
 } from 'lucide-react';
 import LoginScreen from './LoginScreen.jsx';
 import WorkspacePage from './WorkspacePage.jsx';
@@ -37,6 +37,9 @@ const shortDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateS
 const navItems = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
   { id: 'forecast', label: 'Forecast lab', icon: Sparkles },
+  { id: 'alerts', label: 'Early warning & alerts', icon: ShieldAlert },
+  { id: 'scenarios', label: 'What-if simulator', icon: SlidersHorizontal },
+  { id: 'insights', label: 'Smart recommendations', icon: Lightbulb },
   { id: 'evaluation', label: 'Model evaluation', icon: BarChart3 },
   { id: 'project', label: 'Model & methodology', icon: FileText },
   { id: 'workspace', label: 'Data & operations', icon: Database, roles: ['super_admin', 'staff'] },
@@ -215,7 +218,7 @@ function App() {
   const overview = data.overview;
   const metrics = data.metrics;
   const latestDataPoint = data.history[data.history.length - 1];
-  const menuIcon = page === 'dashboard' ? LayoutDashboard : page === 'forecast' ? Sparkles : page === 'evaluation' ? BarChart3 : page === 'workspace' ? Database : FileText;
+  const menuIcon = page === 'dashboard' ? LayoutDashboard : page === 'forecast' ? Sparkles : page === 'alerts' ? ShieldAlert : page === 'scenarios' ? SlidersHorizontal : page === 'insights' ? Lightbulb : page === 'evaluation' ? BarChart3 : page === 'workspace' ? Database : FileText;
   const PageIcon = menuIcon;
 
   return (
@@ -259,6 +262,9 @@ function App() {
         <div className="page-content">
           {page === 'dashboard' && <DashboardPage data={data} metrics={metrics} history={filteredHistory} range={range} setRange={setRange} onOpenForecast={() => goTo('forecast')} />}
           {page === 'forecast' && <ForecastPage data={data} forecastDate={forecastDate} setForecastDate={setForecastDate} forecast={forecast} forecastBusy={forecastBusy} forecastError={forecastError} runForecast={runForecast} history={history} />}
+          {page === 'alerts' && <AlertsPage apiFetch={apiFetch} user={authUser} />}
+          {page === 'scenarios' && <ScenarioPage apiFetch={apiFetch} originDate={forecastDate || overview.last_observation_date} />}
+          {page === 'insights' && <InsightsPage apiFetch={apiFetch} />}
           {page === 'evaluation' && <EvaluationPage data={data} metrics={metrics} />}
           {page === 'project' && <ProjectPage data={data} />}
           {page === 'workspace' && visibleNavItems.some((item) => item.id === 'workspace') && <WorkspacePage apiFetch={apiFetch} apiBase={API} user={authUser} />}
@@ -392,6 +398,228 @@ function pressureClass(value) {
   if (value >= 0.85) return 'pressure-mid';
   return 'pressure-low';
 }
+
+
+function AlertsPage({ apiFetch, user }) {
+  const canManage = ['super_admin', 'staff'].includes(user?.role);
+  const [items, setItems] = useState([]);
+  const [counts, setCounts] = useState({ open: 0, acknowledged: 0, resolved: 0 });
+  const [settings, setSettings] = useState({ warning_pct: 70, critical_pct: 85, high_risk_pct: 95 });
+  const [filter, setFilter] = useState('all');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [evaluating, setEvaluating] = useState(false);
+
+  const evaluateLatest = async () => {
+    setEvaluating(true); setError(''); setMessage('');
+    try {
+      const response = await apiFetch('/api/v1/alerts/evaluate', { method: 'POST' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Could not evaluate the latest forecast.');
+      setMessage(body.message || 'Latest forecast evaluated.');
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setEvaluating(false); }
+  };
+
+  const load = async () => {
+    setError('');
+    try {
+      const query = filter === 'all' ? '' : `?status=${encodeURIComponent(filter)}`;
+      const [a, s] = await Promise.all([
+        apiFetch(`/api/v1/alerts/history?page=1&page_size=100${query}`),
+        apiFetch('/api/v1/alerts/settings'),
+      ]);
+      const ab = await a.json(); const sb = await s.json();
+      if (!a.ok) throw new Error(ab.detail || 'Could not load alert history.');
+      if (!s.ok) throw new Error(sb.detail || 'Could not load alert thresholds.');
+      setItems(ab.items || []); setCounts(ab.counts || { open: 0, acknowledged: 0, resolved: 0 });
+      setSettings({ warning_pct: sb.warning_pct, critical_pct: sb.critical_pct, high_risk_pct: sb.high_risk_pct });
+    } catch (e) { setError(e.message); }
+  };
+  useEffect(() => { load(); }, [filter]);
+
+  const saveSettings = async (event) => {
+    event.preventDefault(); setBusy(true); setMessage(''); setError('');
+    try {
+      const response = await apiFetch('/api/v1/alerts/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          warning_pct: Number(settings.warning_pct),
+          critical_pct: Number(settings.critical_pct),
+          high_risk_pct: Number(settings.high_risk_pct),
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Could not save thresholds.');
+      setSettings({ warning_pct: body.warning_pct, critical_pct: body.critical_pct, high_risk_pct: body.high_risk_pct });
+      setMessage('Hospital alert thresholds saved.');
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const changeStatus = async (id, action) => {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const response = await apiFetch(`/api/v1/alerts/${id}/${action}`, { method: 'POST' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Could not update alert status.');
+      setMessage(action === 'acknowledge' ? 'Alert acknowledged.' : 'Alert marked as resolved.');
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  return <>
+    <div className="page-heading">
+      <div><div className="eyebrow"><span className="eyebrow-line" /> EARLY WARNING SYSTEM</div><h1>Early warning <span>& alerts</span></h1><p>Track modeled occupancy pressure, review previous alerts, and manage the operational response status.</p></div>
+      <div className="page-heading-actions"><button className="secondary-button" onClick={load}><RefreshCw size={15}/> Refresh alerts</button><button className="primary-button" onClick={evaluateLatest} disabled={evaluating}>{evaluating ? <RefreshCw size={15} className="spin"/> : <AlertTriangle size={15}/>} Evaluate latest forecast</button></div>
+    </div>
+    <div className="archive-banner"><div className="archive-icon"><Info size={18}/></div><div><strong>Forecast-horizon limitation</strong><span>Alerts are generated from the available +7-day forecast target. This model does not provide a daily +3-day forecast. Thresholds are configurable planning examples, not medical standards.</span></div><span className="archive-chip">+7 DAYS</span></div>
+    <div className="metric-grid three-cards">
+      <MetricCard label="Open alerts" value={counts.open} detail="Awaiting operational review" icon={AlertTriangle} tone="amber"/>
+      <MetricCard label="Acknowledged" value={counts.acknowledged} detail="Reviewed by an operations user" icon={CheckCircle2} tone="blue"/>
+      <MetricCard label="Resolved" value={counts.resolved} detail="Marked as handled" icon={CheckCircle2} tone="cyan"/>
+    </div>
+    {message && <div className="workspace-message success" role="status"><Check size={15}/>{message}</div>}
+    {error && <div className="workspace-message danger" role="alert">{error}</div>}
+    {canManage && <Panel title="Hospital threshold policy" subtitle="Shared by all users. Severity bands are evaluated against forecast occupancy.">
+      <form className="alert-settings-form" onSubmit={saveSettings}>
+        <div className="form-field"><label>WARNING START (%)</label><input type="number" min="0" max="100" step="0.1" value={settings.warning_pct} onChange={e=>setSettings(v=>({...v,warning_pct:e.target.value}))}/></div>
+        <div className="form-field"><label>CRITICAL START (%)</label><input type="number" min="0" max="100" step="0.1" value={settings.critical_pct} onChange={e=>setSettings(v=>({...v,critical_pct:e.target.value}))}/></div>
+        <div className="form-field"><label>HIGH RISK ABOVE (%)</label><input type="number" min="0" max="100" step="0.1" value={settings.high_risk_pct} onChange={e=>setSettings(v=>({...v,high_risk_pct:e.target.value}))}/></div>
+        <button className="primary-button" type="submit" disabled={busy}><Check size={15}/> Save thresholds</button>
+      </form>
+      <div className="alert-band-preview"><span>Normal: below {fmt(settings.warning_pct,1)}%</span><span>Warning: {fmt(settings.warning_pct,1)}% – {fmt(settings.critical_pct,1)}%</span><span>Critical: {fmt(settings.critical_pct,1)}% – {fmt(settings.high_risk_pct,1)}%</span><span>High Risk: above {fmt(settings.high_risk_pct,1)}%</span></div>
+    </Panel>}
+    {!canManage && <div className="insight-note"><Info size={15}/> Thresholds are managed by the System Administrator or ICU Operations Manager.</div>}
+    <Panel title="Alert history" subtitle="Every alert keeps its forecast date, severity, configured threshold, and handling status." action={<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All statuses</option><option value="open">Open</option><option value="acknowledged">Acknowledged</option><option value="resolved">Resolved</option></select>}>
+      <div className="alert-history-list">
+        {items.map(alert=><article className="alert-history-item" key={alert.id}>
+          <div className={`alert-severity-dot ${alert.severity.toLowerCase().replace(' ','-')}`}/>
+          <div className="alert-history-main"><div className="alert-title-row"><strong>{alert.severity} · {fmt(alert.predicted_utilization_pct,1)}%</strong><span className={`alert-status-tag status-${alert.status}`}>{alert.status}</span></div>
+            <p>{alert.message}</p><small>Origin {prettyDate(alert.forecast_origin)} · Target {prettyDate(alert.target_date)} · Trigger {fmt(alert.threshold_pct,1)}%</small>
+          </div>
+          {canManage && alert.status !== 'resolved' && <div className="alert-actions">
+            {alert.status === 'open' && <button className="admin-user-reset-button" disabled={busy} onClick={()=>changeStatus(alert.id,'acknowledge')}>Acknowledge</button>}
+            <button className="admin-user-delete-button" disabled={busy} onClick={()=>changeStatus(alert.id,'resolve')}>Resolve</button>
+          </div>}
+        </article>)}
+        {!items.length && <EmptyPanel message="No alerts match this filter. Generate a forecast to evaluate the configured thresholds."/>}
+      </div>
+    </Panel>
+  </>;
+}
+
+function ScenarioPage({ apiFetch, originDate }) {
+  const [dateValue, setDateValue] = useState(originDate || '');
+  const [admissions, setAdmissions] = useState('0');
+  const [baseCapacity, setBaseCapacity] = useState('');
+  const [capacity, setCapacity] = useState('');
+  const [los, setLos] = useState('0');
+  const [discharges, setDischarges] = useState('0');
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { if (originDate) setDateValue(originDate); }, [originDate]);
+
+  const simulate = async (event) => {
+    event.preventDefault(); setBusy(true); setError(''); setResult(null);
+    try {
+      const response = await apiFetch('/api/v1/scenarios/simulate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          origin_date: dateValue,
+          admissions_change_pct: Number(admissions),
+          staffed_beds_baseline: baseCapacity === '' ? null : Number(baseCapacity),
+          staffed_beds_scenario: capacity === '' ? null : Number(capacity),
+          average_los_change_pct: Number(los),
+          discharges_change_pct: Number(discharges),
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Scenario could not be calculated.');
+      setResult(body);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const chartData = result ? [
+    { name: 'Original forecast', occupancy: result.baseline.utilization_pct, beds: result.baseline.staffed_beds },
+    { name: 'What-if scenario', occupancy: result.scenario.utilization_pct, beds: result.scenario.staffed_beds },
+  ] : [];
+  return <>
+    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> WHAT-IF PLANNING</div><h1>Scenario <span>simulator</span></h1><p>Change demand and staffed capacity assumptions to explore how the projected occupancy pressure could change.</p></div><div className="lab-model-badge"><SlidersHorizontal size={15}/> TRANSPARENT SCENARIO MODEL</div></div>
+    <div className="archive-banner"><div className="archive-icon"><Info size={18}/></div><div><strong>Planning approximation, not a re-trained ML prediction</strong><span>The simulator adjusts the saved +7-day forecast proportionally. Positive discharge change means more discharges and lower modeled demand. No patient-level records are created.</span></div><span className="archive-chip">WHAT-IF</span></div>
+    <div className="content-grid two-one">
+      <Panel title="Scenario assumptions" subtitle="Start from an observed historical date and change one or more operating assumptions.">
+        <form className="scenario-form" onSubmit={simulate}>
+          <div className="form-field"><label>FORECAST ORIGIN DATE</label><input type="date" value={dateValue} onChange={e=>setDateValue(e.target.value)} required/></div>
+          <div className="form-field"><label>ADMISSIONS CHANGE (%)</label><input type="number" min="-100" max="500" step="1" value={admissions} onChange={e=>setAdmissions(e.target.value)}/><small>Example: 20 means a 20% rise in admissions.</small></div>
+          <div className="form-field"><label>CURRENT STAFFED ICU BEDS</label><input type="number" min="1" max="100000" step="1" placeholder="Use historical dataset capacity" value={baseCapacity} onChange={e=>setBaseCapacity(e.target.value)}/><small>For a local unit, enter its current capacity (for example, 30 beds).</small></div>
+          <div className="form-field"><label>SCENARIO STAFFED ICU BEDS</label><input type="number" min="1" max="100000" step="1" placeholder="Keep current capacity" value={capacity} onChange={e=>setCapacity(e.target.value)}/><small>Enter the planned capacity (for example, 40 beds).</small></div>
+          <div className="form-field"><label>AVERAGE LENGTH OF STAY CHANGE (%)</label><input type="number" min="-90" max="500" step="1" value={los} onChange={e=>setLos(e.target.value)}/></div>
+          <div className="form-field"><label>DISCHARGES CHANGE (%)</label><input type="number" min="-90" max="500" step="1" value={discharges} onChange={e=>setDischarges(e.target.value)}/><small>Example: -10 means 10% fewer discharges.</small></div>
+          <button className="primary-button" type="submit" disabled={busy || !dateValue}>{busy ? <><RefreshCw size={15} className="spin"/> Simulating…</> : <><Play size={15}/> Run scenario</>}</button>
+        </form>
+        {error && <div className="form-error"><Info size={15}/>{error}</div>}
+      </Panel>
+      <Panel title="How the assumptions affect pressure" subtitle="Each input has a transparent direction of effect.">
+        <div className="read-step"><div className="step-number">01</div><div><strong>More admissions</strong><span>Increases estimated demand in proportion to the percentage entered.</span></div></div>
+        <div className="read-step"><div className="step-number">02</div><div><strong>Longer stay</strong><span>Increases the demand estimate because beds remain occupied longer.</span></div></div>
+        <div className="read-step"><div className="step-number">03</div><div><strong>Fewer discharges</strong><span>Reduces the discharge factor and therefore increases estimated occupancy pressure.</span></div></div>
+        <div className="read-step"><div className="step-number">04</div><div><strong>More staffed beds</strong><span>Increases the capacity denominator and can lower the resulting occupancy percentage.</span></div></div>
+      </Panel>
+    </div>
+    {result && <>
+      <div className="metric-grid three-cards">
+        <MetricCard label="Original forecast" value={fmt(result.baseline.utilization_pct,2)} suffix="%" detail={`${comma(result.baseline.staffed_beds)} staffed beds at origin`} icon={Activity} tone="cyan"/>
+        <MetricCard label="Scenario forecast" value={fmt(result.scenario.utilization_pct,2)} suffix="%" detail={`${comma(result.scenario.staffed_beds)} scenario staffed beds`} icon={Gauge} tone="violet"/>
+        <MetricCard label="Change in occupancy" value={`${result.change_pp>=0?'+':''}${fmt(result.change_pp,2)}`} suffix=" pp" detail="Scenario minus original" icon={TrendingUp} tone={result.change_pp>0?'amber':'blue'}/>
+      </div>
+      <Panel title="Original forecast vs scenario forecast" subtitle={`Target ${prettyDate(result.target_date)} · +${result.horizon_days} days`}>
+        <div className="chart-wrap scenario-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} margin={{top:12,right:18,left:0,bottom:4}}><CartesianGrid stroke="#ffffff" strokeOpacity={0.06} vertical={false}/><XAxis dataKey="name" tick={{fill:'#91a2b6',fontSize:10}} axisLine={false} tickLine={false}/><YAxis tickFormatter={v=>`${v}%`} tick={{fill:'#8194aa',fontSize:9}} axisLine={false} tickLine={false}/><Tooltip formatter={(v)=>[`${fmt(v,2)}%`,'Forecast occupancy']}/><Bar dataKey="occupancy" name="Occupancy" radius={[7,7,0,0]} fill="#49d6cf"/></BarChart></ResponsiveContainer></div>
+        <div className="insight-note"><Info size={15}/>{result.method} {result.warning}</div>
+      </Panel>
+    </>}
+  </>;
+}
+
+function InsightsPage({ apiFetch }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = async () => {
+    setBusy(true); setError('');
+    try {
+      const response = await apiFetch('/api/v1/insights');
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Could not load operational insights.');
+      setData(body);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => { load(); }, []);
+  return <>
+    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> OPERATIONAL DECISION SUPPORT</div><h1>Smart <span>recommendations</span></h1><p>Rule-based, explainable guidance based on the available forecast and the configured threshold policy.</p></div><button className="secondary-button" onClick={load} disabled={busy}><RefreshCw size={15}/> Refresh insights</button></div>
+    <div className="archive-banner"><div className="archive-icon"><Info size={18}/></div><div><strong>Operational support only</strong><span>Suggestions are generated from an archived Texas state-level forecast. They do not issue clinical instructions or replace hospital policy.</span></div><span className="archive-chip">ADVISORY</span></div>
+    {error && <div className="form-error">{error}</div>}
+    {busy && !data && <div className="loading-sub">Preparing operational insights…</div>}
+    {data && <>
+      <div className="metric-grid three-cards">
+        <MetricCard label="Forecast occupancy" value={fmt(data.forecast.utilization_pct,2)} suffix="%" detail={`Target ${prettyDate(data.forecast.target_date)} · +${data.forecast.horizon_days} days`} icon={Gauge} tone="cyan"/>
+        <MetricCard label="Expected occupied beds" value={data.capacity.estimated_occupied_beds == null?'—':fmt(data.capacity.estimated_occupied_beds,0)} detail="Illustrative count at origin capacity" icon={BedDouble} tone="violet"/>
+        <MetricCard label="Additional beds to review" value={data.capacity.estimated_additional_beds_to_review ?? '—'} detail={`Based on ${fmt(data.capacity.configured_warning_pct,1)}% planning threshold`} icon={Activity} tone="amber"/>
+      </div>
+      <Panel title="Operational recommendations" subtitle={`Configured status: ${data.forecast.severity} · Forecast from ${prettyDate(data.forecast.origin_date)}`}>
+        <div className="recommendation-list">{data.recommendations.map((item,index)=><article className="recommendation-item" key={index}><span className={`recommendation-priority priority-${item.priority}`}>{item.priority}</span><div><strong>{item.title}</strong><p>{item.message}</p></div></article>)}</div>
+      </Panel>
+      <div className="insight-note"><Info size={15}/>{data.limitations}</div>
+    </>}
+  </>;
+}
+
 
 function EvaluationPage({ data, metrics }) {
   const { model_comparison, validation_benchmark, cv, feature_weights, threshold_audit } = data;

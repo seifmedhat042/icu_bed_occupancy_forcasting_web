@@ -317,3 +317,144 @@ def test_39_clinical_viewer_cannot_import_aggregate_dataset(client):
 def test_40_operations_manager_cannot_view_security_audit_trail(client):
     sign_in(client, "staff")
     assert client.get("/api/v1/admin/audit-logs").status_code == 403
+
+
+
+def test_41_alert_thresholds_are_configurable_and_role_protected(client):
+    sign_in(client, "staff")
+    response = client.put("/api/v1/alerts/settings", json={
+        "warning_pct": 65, "critical_pct": 82, "high_risk_pct": 93
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["warning_pct"] == 65
+    assert response.json()["critical_pct"] == 82
+    assert response.json()["high_risk_pct"] == 93
+
+    invalid = client.put("/api/v1/alerts/settings", json={
+        "warning_pct": 90, "critical_pct": 82, "high_risk_pct": 93
+    })
+    assert invalid.status_code == 422
+
+    sign_in(client, "user")
+    forbidden = client.put("/api/v1/alerts/settings", json={
+        "warning_pct": 60, "critical_pct": 80, "high_risk_pct": 95
+    })
+    assert forbidden.status_code == 403
+
+    sign_in(client, "staff")
+    reset = client.put("/api/v1/alerts/settings", json={
+        "warning_pct": 70, "critical_pct": 85, "high_risk_pct": 95
+    })
+    assert reset.status_code == 200
+
+
+def test_42_forecast_generates_deduplicated_occupancy_alert_and_lifecycle(client):
+    sign_in(client, "staff")
+    thresholds = client.put("/api/v1/alerts/settings", json={
+        "warning_pct": 1, "critical_pct": 5, "high_risk_pct": 10
+    })
+    assert thresholds.status_code == 200
+
+    forecast = client.post("/api/v1/forecast", json={"origin_date": "2024-04-13"})
+    assert forecast.status_code == 200, forecast.text
+    alert = forecast.json().get("alert")
+    assert alert is not None
+    assert alert["severity"] == "High Risk"
+    assert alert["status"] == "open"
+    assert alert["target_date"] == "2024-04-20"
+
+    # Re-running the same forecast must update the same alert rather than
+    # creating duplicate history entries for the same origin/target.
+    rerun = client.post("/api/v1/forecast", json={"origin_date": "2024-04-13"})
+    assert rerun.status_code == 200
+    history = client.get("/api/v1/alerts/history?page=1&page_size=100").json()
+    matching = [item for item in history["items"]
+                if item["forecast_origin"] == "2024-04-13" and item["target_date"] == "2024-04-20"]
+    assert len(matching) == 1
+
+    alert_id = matching[0]["id"]
+    acknowledged = client.post(f"/api/v1/alerts/{alert_id}/acknowledge")
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["status"] == "acknowledged"
+
+    resolved = client.post(f"/api/v1/alerts/{alert_id}/resolve")
+    assert resolved.status_code == 200
+    assert resolved.json()["status"] == "resolved"
+
+    client.put("/api/v1/alerts/settings", json={
+        "warning_pct": 70, "critical_pct": 85, "high_risk_pct": 95
+    })
+
+
+def test_43_clinical_viewer_can_read_but_cannot_handle_alerts(client):
+    sign_in(client, "user")
+    history = client.get("/api/v1/alerts/history")
+    assert history.status_code == 200
+    assert "counts" in history.json()
+
+    # A non-manager cannot change the shared alert response status.
+    db = SessionLocal()
+    try:
+        from backend.models import OccupancyAlert
+        alert = db.query(OccupancyAlert).first()
+        if alert is None:
+            pytest.skip("No alert exists yet in the isolated test database.")
+        alert_id = alert.id
+    finally:
+        db.close()
+    response = client.post(f"/api/v1/alerts/{alert_id}/acknowledge")
+    assert response.status_code == 403
+
+
+def test_44_scenario_simulator_returns_transparent_comparison(client):
+    sign_in(client, "staff")
+    base = client.post("/api/v1/forecast", json={"origin_date": "2024-04-13"})
+    assert base.status_code == 200, base.text
+    staffed_beds = base.json()["staffed_beds_at_origin"]
+    if staffed_beds is None or staffed_beds <= 0:
+        pytest.skip("The selected historical observation has no staffed-bed count.")
+
+    response = client.post("/api/v1/scenarios/simulate", json={
+        "origin_date": "2024-04-13",
+        "admissions_change_pct": 20,
+        "staffed_beds_baseline": 30,
+        "staffed_beds_scenario": 40,
+        "average_los_change_pct": 10,
+        "discharges_change_pct": -10,
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["target_date"] == "2024-04-20"
+    assert body["baseline"]["staffed_beds"] == 30
+    assert body["scenario"]["staffed_beds"] == 40
+    assert body["scenario"]["utilization_pct"] > body["baseline"]["utilization_pct"]
+    capacity_only = client.post("/api/v1/scenarios/simulate", json={
+        "origin_date": "2024-04-13",
+        "staffed_beds_baseline": 30,
+        "staffed_beds_scenario": 40,
+    })
+    assert capacity_only.status_code == 200, capacity_only.text
+    assert capacity_only.json()["scenario"]["utilization_pct"] < capacity_only.json()["baseline"]["utilization_pct"]
+    assert "not re-fitted" in body["method"]
+
+
+def test_45_operational_insights_explain_forecast_limits(client):
+    sign_in(client, "user")
+    response = client.get("/api/v1/insights")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["forecast"]["horizon_days"] == 7
+    assert body["recommendations"]
+    assert "does not provide a daily 3-day trajectory" in body["recommendations"][-1]["message"]
+    assert "not live hospital census" in body["limitations"]
+
+
+
+def test_46_staff_can_manually_evaluate_latest_forecast_for_alerts(client):
+    sign_in(client, "staff")
+    response = client.post("/api/v1/alerts/evaluate")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["forecast"]["horizon_days"] == 7
+    assert body["severity"] in {"Normal", "Warning", "Critical", "High Risk"}
+    assert "alert" in body

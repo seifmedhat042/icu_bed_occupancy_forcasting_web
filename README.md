@@ -241,7 +241,7 @@ Install development dependencies and run:
 python -m pytest -q
 ```
 
-The included API test suite currently contains **40 tests** covering health, authentication, role enforcement, database-backed dashboard data, forecast calculations and persistence, pagination, filtering, data import, notifications, background report jobs, user administration, refresh rotation and audit events.
+The included API test suite currently contains **46 tests** covering health, authentication, role enforcement, database-backed dashboard data, forecast calculations and persistence, pagination, filtering, data import, notifications, background report jobs, user administration, refresh rotation and audit events.
 
 ## 10. Three integrated advanced workflows
 
@@ -364,3 +364,28 @@ Do not expose port 8000 directly for this local demo; the phone's API requests s
 
 ## Sign out
 The application displays a **Sign out** control in the left sidebar under the historical dataset card and in the top navigation bar. Selecting it calls the backend logout endpoint and returns the browser to the login screen. If you do not see the new control after replacing files, stop the Vite server with `Ctrl+C`, restart it, and hard-refresh the browser with `Ctrl+Shift+R`.
+
+
+## 12. Early warning, what-if scenarios, and operational recommendations
+
+The advanced planning workspace adds three connected capabilities:
+
+- **Early Warning & Smart Alerts:** the latest saved +7-day forecast can be evaluated against shared, configurable occupancy thresholds. Defaults are 70% (Warning), 85% (Critical), and above 95% (High Risk); these are example planning values, not medical standards. Forecast creation also evaluates its predicted target. Alerts are deduplicated by dataset, forecast origin and target date, persisted with severity and timestamps, and tracked through Open → Acknowledged → Resolved. System Administrators and ICU Operations Managers can update thresholds and handle alerts; all signed-in roles can view alert history.
+- **What-If Scenario Simulator:** allows a user to adjust admissions, staffed bed capacity, average length of stay, and discharges. The result compares the baseline Ridge +7-day utilization with a transparent proportional demand/capacity adjustment. It is a bounded planning approximation, not a newly trained prediction or patient-level simulator.
+- **Operational Recommendations:** produces explainable, rule-based review prompts from the available forecast and configured warning threshold, including estimated occupied beds and approximate additional staffed beds to consider reviewing.
+
+New API routes:
+
+| Method | Endpoint | Access | Purpose |
+|---|---|---|---|
+| GET / PUT | `/api/v1/alerts/settings` | Authenticated / Staff & Admin | Read or update shared occupancy thresholds |
+| POST | `/api/v1/alerts/evaluate` | Authenticated | Evaluate the latest archived forecast against thresholds |
+| GET | `/api/v1/alerts/history` | Authenticated | Filter and view alert history and response statuses |
+| POST | `/api/v1/alerts/{id}/acknowledge` | Staff & Admin | Acknowledge an alert |
+| POST | `/api/v1/alerts/{id}/resolve` | Staff & Admin | Mark an alert as resolved |
+| POST | `/api/v1/scenarios/simulate` | Authenticated | Compare baseline forecast with what-if assumptions |
+| GET | `/api/v1/insights` | Authenticated | Return explainable operational recommendations |
+
+Migration: `migrations/versions/20261206_0004_occupancy_alerts.py`. Apply it to an existing cloud database with `alembic upgrade head` before deploying this feature branch.
+
+**Important scope limitation:** the selected model produces one +7-day forecast point. It does not produce daily forecasts for the next three days, so the alert message names the +7-day target date and never claims a 3-day warning. The application uses retrospective Texas state-level data and is not connected to a live ICU census. Thresholds, scenario outputs and recommendations are operational planning aids only; they are not validated clinical alerts, medical standards, or automatic care / staffing decisions.
