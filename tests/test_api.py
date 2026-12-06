@@ -425,7 +425,7 @@ def test_44_scenario_simulator_returns_transparent_comparison(client):
     body = response.json()
     assert body["target_date"] == "2024-04-20"
     assert body["scenario"]["utilization_pct"] > body["baseline"]["utilization_pct"]
-    assert "not a re-trained" in body["method"]
+    assert "not re-fitted" in body["method"]
 
 
 def test_45_operational_insights_explain_forecast_limits(client):
