@@ -437,3 +437,14 @@ def test_45_operational_insights_explain_forecast_limits(client):
     assert body["recommendations"]
     assert "does not provide a daily 3-day trajectory" in body["recommendations"][-1]["message"]
     assert "not live hospital census" in body["limitations"]
+
+
+
+def test_46_staff_can_manually_evaluate_latest_forecast_for_alerts(client):
+    sign_in(client, "staff")
+    response = client.post("/api/v1/alerts/evaluate")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["forecast"]["horizon_days"] == 7
+    assert body["severity"] in {"Normal", "Warning", "Critical", "High Risk"}
+    assert "alert" in body
