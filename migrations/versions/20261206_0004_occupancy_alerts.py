@@ -10,16 +10,22 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_table(
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    existing_tables = set(inspector.get_table_names())
+
+    if "alert_settings" not in existing_tables:
+        op.create_table(
         "alert_settings",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("warning_pct", sa.Float(), nullable=False, server_default=sa.text("70.0")),
         sa.Column("critical_pct", sa.Float(), nullable=False, server_default=sa.text("85.0")),
         sa.Column("high_risk_pct", sa.Float(), nullable=False, server_default=sa.text("95.0")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-    )
+        )
 
-    op.create_table(
+    if "occupancy_alerts" not in existing_tables:
+        op.create_table(
         "occupancy_alerts",
         sa.Column("id", sa.Integer(), primary_key=True),
         sa.Column("dataset_id", sa.Integer(), sa.ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False),
@@ -34,23 +40,39 @@ def upgrade() -> None:
         sa.Column("acknowledged_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("resolved_at", sa.DateTime(timezone=True), nullable=True),
         sa.UniqueConstraint("dataset_id", "forecast_origin", "target_date", name="uq_occupancy_alert_forecast"),
-    )
-    op.create_index("ix_occupancy_alerts_dataset_id", "occupancy_alerts", ["dataset_id"])
-    op.create_index("ix_occupancy_alerts_forecast_origin", "occupancy_alerts", ["forecast_origin"])
-    op.create_index("ix_occupancy_alerts_target_date", "occupancy_alerts", ["target_date"])
-    op.create_index("ix_occupancy_alerts_severity", "occupancy_alerts", ["severity"])
-    op.create_index("ix_occupancy_alerts_status", "occupancy_alerts", ["status"])
-    op.create_index("ix_occupancy_alerts_created_at", "occupancy_alerts", ["created_at"])
-    op.create_index("ix_occupancy_alert_status_created", "occupancy_alerts", ["status", "created_at"])
+        )
+
+    index_columns = {
+        "ix_occupancy_alerts_dataset_id": ["dataset_id"],
+        "ix_occupancy_alerts_forecast_origin": ["forecast_origin"],
+        "ix_occupancy_alerts_target_date": ["target_date"],
+        "ix_occupancy_alerts_severity": ["severity"],
+        "ix_occupancy_alerts_status": ["status"],
+        "ix_occupancy_alerts_created_at": ["created_at"],
+        "ix_occupancy_alert_status_created": ["status", "created_at"],
+    }
+    existing_indexes = {item["name"] for item in sa.inspect(bind).get_indexes("occupancy_alerts")}
+    for index_name, columns in index_columns.items():
+        if index_name not in existing_indexes:
+            op.create_index(index_name, "occupancy_alerts", columns)
 
 
 def downgrade() -> None:
-    op.drop_index("ix_occupancy_alert_status_created", table_name="occupancy_alerts")
-    op.drop_index("ix_occupancy_alerts_created_at", table_name="occupancy_alerts")
-    op.drop_index("ix_occupancy_alerts_status", table_name="occupancy_alerts")
-    op.drop_index("ix_occupancy_alerts_severity", table_name="occupancy_alerts")
-    op.drop_index("ix_occupancy_alerts_target_date", table_name="occupancy_alerts")
-    op.drop_index("ix_occupancy_alerts_forecast_origin", table_name="occupancy_alerts")
-    op.drop_index("ix_occupancy_alerts_dataset_id", table_name="occupancy_alerts")
-    op.drop_table("occupancy_alerts")
-    op.drop_table("alert_settings")
+    bind = op.get_bind()
+    tables = set(sa.inspect(bind).get_table_names())
+    if "occupancy_alerts" in tables:
+        existing_indexes = {item["name"] for item in sa.inspect(bind).get_indexes("occupancy_alerts")}
+        for index_name in (
+            "ix_occupancy_alert_status_created",
+            "ix_occupancy_alerts_created_at",
+            "ix_occupancy_alerts_status",
+            "ix_occupancy_alerts_severity",
+            "ix_occupancy_alerts_target_date",
+            "ix_occupancy_alerts_forecast_origin",
+            "ix_occupancy_alerts_dataset_id",
+        ):
+            if index_name in existing_indexes:
+                op.drop_index(index_name, table_name="occupancy_alerts")
+        op.drop_table("occupancy_alerts")
+    if "alert_settings" in tables:
+        op.drop_table("alert_settings")
