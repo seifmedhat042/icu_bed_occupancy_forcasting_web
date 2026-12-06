@@ -515,6 +515,7 @@ function AlertsPage({ apiFetch, user }) {
 function ScenarioPage({ apiFetch, originDate }) {
   const [dateValue, setDateValue] = useState(originDate || '');
   const [admissions, setAdmissions] = useState('0');
+  const [baseCapacity, setBaseCapacity] = useState('');
   const [capacity, setCapacity] = useState('');
   const [los, setLos] = useState('0');
   const [discharges, setDischarges] = useState('0');
@@ -531,6 +532,7 @@ function ScenarioPage({ apiFetch, originDate }) {
         body: JSON.stringify({
           origin_date: dateValue,
           admissions_change_pct: Number(admissions),
+          staffed_beds_baseline: baseCapacity === '' ? null : Number(baseCapacity),
           staffed_beds_scenario: capacity === '' ? null : Number(capacity),
           average_los_change_pct: Number(los),
           discharges_change_pct: Number(discharges),
@@ -555,7 +557,8 @@ function ScenarioPage({ apiFetch, originDate }) {
         <form className="scenario-form" onSubmit={simulate}>
           <div className="form-field"><label>FORECAST ORIGIN DATE</label><input type="date" value={dateValue} onChange={e=>setDateValue(e.target.value)} required/></div>
           <div className="form-field"><label>ADMISSIONS CHANGE (%)</label><input type="number" min="-100" max="500" step="1" value={admissions} onChange={e=>setAdmissions(e.target.value)}/><small>Example: 20 means a 20% rise in admissions.</small></div>
-          <div className="form-field"><label>STAFFED ICU BEDS</label><input type="number" min="1" max="100000" step="1" placeholder="Keep current capacity" value={capacity} onChange={e=>setCapacity(e.target.value)}/><small>Example: change 30 beds to 40.</small></div>
+          <div className="form-field"><label>CURRENT STAFFED ICU BEDS</label><input type="number" min="1" max="100000" step="1" placeholder="Use historical dataset capacity" value={baseCapacity} onChange={e=>setBaseCapacity(e.target.value)}/><small>For a local unit, enter its current capacity (for example, 30 beds).</small></div>
+          <div className="form-field"><label>SCENARIO STAFFED ICU BEDS</label><input type="number" min="1" max="100000" step="1" placeholder="Keep current capacity" value={capacity} onChange={e=>setCapacity(e.target.value)}/><small>Enter the planned capacity (for example, 40 beds).</small></div>
           <div className="form-field"><label>AVERAGE LENGTH OF STAY CHANGE (%)</label><input type="number" min="-90" max="500" step="1" value={los} onChange={e=>setLos(e.target.value)}/></div>
           <div className="form-field"><label>DISCHARGES CHANGE (%)</label><input type="number" min="-90" max="500" step="1" value={discharges} onChange={e=>setDischarges(e.target.value)}/><small>Example: -10 means 10% fewer discharges.</small></div>
           <button className="primary-button" type="submit" disabled={busy || !dateValue}>{busy ? <><RefreshCw size={15} className="spin"/> Simulating…</> : <><Play size={15}/> Run scenario</>}</button>
