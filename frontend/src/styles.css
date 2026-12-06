@@ -260,7 +260,7 @@ h1, h2, h3, p { margin-top: 0; }
 /* Early warning, what-if analysis, and operational recommendation pages. */
 .page-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .alert-settings-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:10px;align-items:end}
-.alert-settings-form .form-field input,.scenario-form .form-field input,.alert-history-panel select{
+.alert-settings-form .form-field input,.scenario-form .form-field input,.alert-history-panel select,.panel-head select{
   width:100%;min-width:0;height:39px;padding:0 10px;border:1px solid rgba(155,180,210,.17);
   border-radius:8px;outline:0;background:#091726;color:#eaf2ff;color-scheme:dark;font-size:10px
 }
