@@ -440,8 +440,28 @@ def _record_occupancy_alert(
     settings = db.get(AlertSettings, 1)
     values = _alert_settings_payload(settings)
     severity = _alert_severity(predicted_utilization, values)
+    alert = db.scalar(select(OccupancyAlert).where(
+        OccupancyAlert.dataset_id == dataset_id,
+        OccupancyAlert.forecast_origin == origin_date,
+        OccupancyAlert.target_date == target_date,
+    ))
     if severity == "Normal":
-        return None, None
+        if alert is None:
+            return None, None
+        # Preserve the history row but stop showing a stale active warning
+        # when a refreshed forecast falls back below the configured threshold.
+        alert.predicted_utilization = float(predicted_utilization)
+        alert.threshold_pct = float(values["warning_pct"])
+        alert.severity = "Normal"
+        alert.status = "resolved"
+        alert.resolved_at = alert.resolved_at or utcnow()
+        alert.message = (
+            f"Forecast occupancy is now {predicted_utilization * 100:.1f}% on "
+            f"{target_date.isoformat()}, below the configured warning threshold "
+            f"of {values['warning_pct']:.1f}%."
+        )
+        db.flush()
+        return alert, None
 
     threshold_pct = float(values["high_risk_pct"] if severity == "High Risk"
                           else values["critical_pct"] if severity == "Critical"
@@ -451,11 +471,6 @@ def _record_occupancy_alert(
         f"{predicted_utilization * 100:.1f}% on {target_date.isoformat()} "
         f"(the model's +7-day forecast target). Review capacity and staffing plans."
     )
-    alert = db.scalar(select(OccupancyAlert).where(
-        OccupancyAlert.dataset_id == dataset_id,
-        OccupancyAlert.forecast_origin == origin_date,
-        OccupancyAlert.target_date == target_date,
-    ))
     is_new = alert is None
     if is_new:
         alert = OccupancyAlert(
@@ -655,14 +670,16 @@ def evaluate_latest_alert(background_tasks: BackgroundTasks, request: Request,
             "horizon_days": forecast["horizon_days"],
             "utilization_pct": forecast["prediction_pct"],
         },
-        "message": ("An alert was created or refreshed." if alert
+        "message": ("Forecast is below the configured warning threshold; the previous alert is retained as resolved."
+                    if alert and alert.severity == "Normal"
+                    else "An alert was created or refreshed." if alert
                     else "Forecast is below the configured warning threshold."),
     }
 
 @API.get("/alerts/history")
 def alert_history(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                   status: str | None = Query(None, pattern="^(open|acknowledged|resolved)$"),
-                  severity: str | None = Query(None, pattern="^(Warning|Critical|High Risk)$"),
+                  severity: str | None = Query(None, pattern="^(Normal|Warning|Critical|High Risk)$"),
                   user: User = Depends(current_user), db: Session = Depends(get_db)):
     query = select(OccupancyAlert).order_by(desc(OccupancyAlert.created_at))
     if status:
