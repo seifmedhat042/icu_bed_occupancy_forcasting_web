@@ -409,6 +409,19 @@ function AlertsPage({ apiFetch, user }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [evaluating, setEvaluating] = useState(false);
+
+  const evaluateLatest = async () => {
+    setEvaluating(true); setError(''); setMessage('');
+    try {
+      const response = await apiFetch('/api/v1/alerts/evaluate', { method: 'POST' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Could not evaluate the latest forecast.');
+      setMessage(body.message || 'Latest forecast evaluated.');
+      await load();
+    } catch (e) { setError(e.message); }
+    finally { setEvaluating(false); }
+  };
 
   const load = async () => {
     setError('');
@@ -461,7 +474,7 @@ function AlertsPage({ apiFetch, user }) {
   return <>
     <div className="page-heading">
       <div><div className="eyebrow"><span className="eyebrow-line" /> EARLY WARNING SYSTEM</div><h1>Early warning <span>& alerts</span></h1><p>Track modeled occupancy pressure, review previous alerts, and manage the operational response status.</p></div>
-      <button className="secondary-button" onClick={load}><RefreshCw size={15}/> Refresh alerts</button>
+      <div className="page-heading-actions"><button className="secondary-button" onClick={load}><RefreshCw size={15}/> Refresh alerts</button><button className="primary-button" onClick={evaluateLatest} disabled={evaluating}>{evaluating ? <RefreshCw size={15} className="spin"/> : <AlertTriangle size={15}/>} Evaluate latest forecast</button></div>
     </div>
     <div className="archive-banner"><div className="archive-icon"><Info size={18}/></div><div><strong>Forecast-horizon limitation</strong><span>Alerts are generated from the available +7-day forecast target. This model does not provide a daily +3-day forecast. Thresholds are configurable planning examples, not medical standards.</span></div><span className="archive-chip">+7 DAYS</span></div>
     <div className="metric-grid three-cards">
@@ -586,7 +599,7 @@ function InsightsPage({ apiFetch }) {
   };
   useEffect(() => { load(); }, []);
   return <>
-    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> OPERATIONAL DECISION SUPPORT</div><h1>Smart <span>recommendations</span></h1><p>Translate the available forecast into explainable capacity-planning insights and review prompts.</p></div><button className="secondary-button" onClick={load} disabled={busy}><RefreshCw size={15}/> Refresh insights</button></div>
+    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> OPERATIONAL DECISION SUPPORT</div><h1>Smart <span>recommendations</span></h1><p>Rule-based, explainable guidance based on the available forecast and the configured threshold policy.</p></div><button className="secondary-button" onClick={load} disabled={busy}><RefreshCw size={15}/> Refresh insights</button></div>
     <div className="archive-banner"><div className="archive-icon"><Info size={18}/></div><div><strong>Operational support only</strong><span>Suggestions are generated from an archived Texas state-level forecast. They do not issue clinical instructions or replace hospital policy.</span></div><span className="archive-chip">ADVISORY</span></div>
     {error && <div className="form-error">{error}</div>}
     {busy && !data && <div className="loading-sub">Preparing operational insights…</div>}
@@ -596,7 +609,7 @@ function InsightsPage({ apiFetch }) {
         <MetricCard label="Expected occupied beds" value={data.capacity.estimated_occupied_beds == null?'—':fmt(data.capacity.estimated_occupied_beds,0)} detail="Illustrative count at origin capacity" icon={BedDouble} tone="violet"/>
         <MetricCard label="Additional beds to review" value={data.capacity.estimated_additional_beds_to_review ?? '—'} detail={`Based on ${fmt(data.capacity.configured_warning_pct,1)}% planning threshold`} icon={Activity} tone="amber"/>
       </div>
-      <Panel title="AI-powered operational insights" subtitle={`Configured status: ${data.forecast.severity} · Forecast from ${prettyDate(data.forecast.origin_date)}`}>
+      <Panel title="Operational recommendations" subtitle={`Configured status: ${data.forecast.severity} · Forecast from ${prettyDate(data.forecast.origin_date)}`}>
         <div className="recommendation-list">{data.recommendations.map((item,index)=><article className="recommendation-item" key={index}><span className={`recommendation-priority priority-${item.priority}`}>{item.priority}</span><div><strong>{item.title}</strong><p>{item.message}</p></div></article>)}</div>
       </Panel>
       <div className="insight-note"><Info size={15}/>{data.limitations}</div>
