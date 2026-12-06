@@ -627,6 +627,36 @@ def update_alert_settings(payload: AlertSettingsBody, request: Request,
     return _alert_settings_payload(settings)
 
 
+
+
+@API.post("/alerts/evaluate")
+def evaluate_latest_alert(request: Request, user: User = Depends(current_user),
+                          db: Session = Depends(get_db)):
+    """Evaluate the most recent archived origin against the current shared thresholds."""
+    forecast, dataset = _latest_archive_forecast(db)
+    alert, note = _record_occupancy_alert(
+        db, user.id, dataset.id, date.fromisoformat(forecast["origin_date"]),
+        date.fromisoformat(forecast["target_date"]), float(forecast["prediction"]),
+    )
+    _audit(db, user.id, "occupancy_alert_evaluated", "occupancy_alert",
+           str(alert.id) if alert else None,
+           {"origin_date": forecast["origin_date"], "target_date": forecast["target_date"],
+            "severity": alert.severity if alert else "Normal"},
+           request.client.host if request.client else None)
+    db.commit()
+    return {
+        "alert": _alert_payload(alert) if alert else None,
+        "severity": alert.severity if alert else "Normal",
+        "forecast": {
+            "origin_date": forecast["origin_date"],
+            "target_date": forecast["target_date"],
+            "horizon_days": forecast["horizon_days"],
+            "utilization_pct": forecast["prediction_pct"],
+        },
+        "message": ("An alert was created or refreshed." if alert
+                    else "Forecast is below the configured warning threshold."),
+    }
+
 @API.get("/alerts/history")
 def alert_history(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                   status: str | None = Query(None, pattern="^(open|acknowledged|resolved)$"),
