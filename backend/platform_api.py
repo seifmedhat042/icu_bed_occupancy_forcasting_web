@@ -630,8 +630,8 @@ def update_alert_settings(payload: AlertSettingsBody, request: Request,
 
 
 @API.post("/alerts/evaluate")
-def evaluate_latest_alert(request: Request, user: User = Depends(current_user),
-                          db: Session = Depends(get_db)):
+def evaluate_latest_alert(background_tasks: BackgroundTasks, request: Request,
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Evaluate the most recent archived origin against the current shared thresholds."""
     forecast, dataset = _latest_archive_forecast(db)
     alert, note = _record_occupancy_alert(
@@ -644,6 +644,8 @@ def evaluate_latest_alert(request: Request, user: User = Depends(current_user),
             "severity": alert.severity if alert else "Normal"},
            request.client.host if request.client else None)
     db.commit()
+    if note:
+        background_tasks.add_task(_notify_after_response, user.id, notification_payload(note))
     return {
         "alert": _alert_payload(alert) if alert else None,
         "severity": alert.severity if alert else "Normal",
