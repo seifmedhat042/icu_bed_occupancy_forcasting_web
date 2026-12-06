@@ -75,6 +75,7 @@ class AlertSettingsBody(BaseModel):
 class ScenarioBody(BaseModel):
     origin_date: date
     admissions_change_pct: float = Field(default=0, ge=-100, le=500)
+    staffed_beds_baseline: float | None = Field(default=None, gt=0, le=100000)
     staffed_beds_scenario: float | None = Field(default=None, gt=0, le=100000)
     average_los_change_pct: float = Field(default=0, ge=-90, le=500)
     discharges_change_pct: float = Field(default=0, ge=-90, le=500)
@@ -738,11 +739,12 @@ def simulate_scenario(payload: ScenarioBody, user: User = Depends(current_user),
         raise HTTPException(status_code=503, detail="The selected forecast model is not registered.")
     meta = json.loads(model_row.metadata_json or "{}")
     baseline = _forecast_from_db(db, payload.origin_date, main_module.MODEL, meta)
-    current_beds = baseline.get("staffed_beds_at_origin")
-    if current_beds is None or float(current_beds) <= 0:
-        raise HTTPException(status_code=422, detail="The selected origin has no valid staffed ICU bed count for scenario analysis.")
+    observed_beds = baseline.get("staffed_beds_at_origin")
+    current_beds = float(payload.staffed_beds_baseline or observed_beds or 0)
+    if current_beds <= 0:
+        raise HTTPException(status_code=422, detail="Enter a valid current staffed-bed count for scenario analysis.")
     scenario_beds = float(payload.staffed_beds_scenario or current_beds)
-    estimated_current_occupied = float(baseline["prediction"]) * float(current_beds)
+    estimated_current_occupied = float(baseline["prediction"]) * current_beds
 
     # Transparent pressure adjustment, not a second ML prediction:
     # admissions and length-of-stay increases raise demand; more discharges
@@ -774,6 +776,7 @@ def simulate_scenario(payload: ScenarioBody, user: User = Depends(current_user),
             "admissions_change_pct": payload.admissions_change_pct,
             "average_los_change_pct": payload.average_los_change_pct,
             "discharges_change_pct": payload.discharges_change_pct,
+            "baseline_capacity_beds": current_beds,
             "capacity_beds": scenario_beds,
         },
         "method": "Transparent proportional what-if adjustment around the existing Ridge +7-day forecast; the trained ML model is not re-fitted or re-predicted with synthetic patient-level data.",
