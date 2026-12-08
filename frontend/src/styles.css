@@ -1710,3 +1710,43 @@ h1, h2, h3, p { margin-top: 0; }
   .patient-entry-card > button { grid-column: 2; justify-self: start; }
   .patient-entry-card > small { grid-column: 2; }
 }
+
+
+/* Patient-facing explicit theme choices */
+.hospital-theme-options {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--hp-line);
+  border-radius: 9px;
+  background: var(--hp-card);
+  white-space: nowrap;
+}
+.hospital-theme-option {
+  min-height: 29px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--hp-muted);
+  background: transparent;
+  font: 750 8px Inter, system-ui, sans-serif;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.hospital-theme-option:hover { color: var(--hp-text); background: var(--hp-soft); }
+.hospital-theme-option.active {
+  color: white;
+  background: var(--hp-primary);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--hp-primary) 22%, transparent);
+}
+:root[data-theme="pink"] .hospital-theme-option.active { color: white; }
+@media (max-width: 760px) {
+  .hospital-header-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .hospital-theme-option { padding: 0 7px; font-size: 7px; }
+}
+@media (max-width: 430px) {
+  .hospital-theme-options { order: 3; width: 100%; justify-content: center; }
+  .hospital-patient-header { flex-wrap: wrap; }
+  .hospital-header-actions { flex: 1 1 auto; }
+}
