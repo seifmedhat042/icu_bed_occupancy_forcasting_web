@@ -3,7 +3,7 @@ import { Activity, Bell, Check, ChevronLeft, ChevronRight, CloudUpload, Database
 
 const dateLabel = (v) => v ? new Date(`${v}T00:00:00`).toLocaleDateString('en-US', {month:'short',day:'numeric',year:'numeric'}) : '—';
 const fmt = (v, d=2) => v == null ? '—' : Number(v).toFixed(d);
-const roleTitles = { super_admin: 'System Administrator', staff: 'ICU Operations Manager', user: 'Clinical Viewer' };
+const roleTitles = { super_admin: 'System Administrator', staff: 'ICU Operations Manager', reception: 'Reception Staff', user: 'Clinical Viewer', patient: 'Patient' };
 
 function Section({ title, subtitle, action, children }) {
   return <section className="workspace-panel"><div className="workspace-panel-head"><div><h3>{title}</h3><p>{subtitle}</p></div>{action}</div>{children}</section>;
@@ -187,12 +187,13 @@ export default function WorkspacePage({ apiFetch, apiBase, user }) {
     </Section>
     {user.role === 'super_admin' && <div className="workspace-two-col">
       <Section title="User & role administration" subtitle="Create accounts, manage roles, reset passwords, and remove access when needed." action={<span className="workspace-pill"><Shield size={13}/> SUPER ADMIN</span>}>
-        <form className="admin-user-form" onSubmit={createUser}><input type="text" required placeholder="Full name" value={newUser.full_name} onChange={e=>setNewUser({...newUser,full_name:e.target.value})}/><input type="email" required placeholder="Email" value={newUser.email} onChange={e=>setNewUser({...newUser,email:e.target.value})}/><input type="password" minLength="10" required placeholder="Password (10+ characters)" value={newUser.password} onChange={e=>setNewUser({...newUser,password:e.target.value})}/><select value={newUser.role} onChange={e=>setNewUser({...newUser,role:e.target.value})}><option value="staff">ICU Operations Manager</option><option value="user">Clinical Viewer</option><option value="super_admin">System Administrator</option></select><button className="workspace-action" disabled={busy}>Create account</button></form>
+        <form className="admin-user-form" onSubmit={createUser}><input type="text" required placeholder="Full name" value={newUser.full_name} onChange={e=>setNewUser({...newUser,full_name:e.target.value})}/><input type="email" required placeholder="Email" value={newUser.email} onChange={e=>setNewUser({...newUser,email:e.target.value})}/><input type="password" minLength="10" required placeholder="Password (10+ characters)" value={newUser.password} onChange={e=>setNewUser({...newUser,password:e.target.value})}/><select value={newUser.role} onChange={e=>setNewUser({...newUser,role:e.target.value})}><option value="staff">ICU Operations Manager</option><option value="reception">Reception Staff</option><option value="user">Clinical Viewer</option><option value="super_admin">System Administrator</option></select><button className="workspace-action" disabled={busy}>Create account</button></form>
         <div className="workspace-table-wrap"><table className="workspace-table admin-users-table"><thead><tr><th>USER</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{users.map(u=><tr key={u.id}><td><b>{u.full_name}</b></td><td>{u.email}</td><td>
           {editingRole.userId === u.id ? <div className="admin-user-role-editor">
             <select className="admin-role-select" aria-label={`Role for ${u.full_name}`} value={editingRole.role} onChange={e=>setEditingRole({...editingRole,role:e.target.value})}>
               <option value="user">Clinical Viewer</option>
               <option value="staff">ICU Operations Manager</option>
+              <option value="reception">Reception Staff</option>
               <option value="super_admin">System Administrator</option>
             </select>
             <button type="button" className="admin-role-save" disabled={busy || editingRole.role === u.role} onClick={()=>updateUserRole(u.id)}>Save</button>
