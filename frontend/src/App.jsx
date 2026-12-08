@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import LoginScreen from './LoginScreen.jsx';
 import WorkspacePage from './WorkspacePage.jsx';
+import { AppointmentsWorkspace, PatientPortal } from './HospitalPortal.jsx';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend,
   Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis
@@ -42,6 +43,7 @@ const navItems = [
   { id: 'insights', label: 'Smart recommendations', icon: Lightbulb },
   { id: 'evaluation', label: 'Model evaluation', icon: BarChart3 },
   { id: 'project', label: 'Model & methodology', icon: FileText },
+  { id: 'appointments', label: 'Patient appointments', icon: CalendarDays, roles: ['super_admin', 'staff'] },
   { id: 'workspace', label: 'Data & operations', icon: Database, roles: ['super_admin', 'staff'] },
 ];
 
@@ -111,9 +113,37 @@ function EmptyPanel({ message }) {
   return <div className="empty-panel"><Activity size={22} /><span>{message}</span></div>;
 }
 
+function addDaysISO(days) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+}
+
+function loadPreviewAppointments() {
+  try {
+    const saved = window.localStorage.getItem('carepoint-preview-appointments');
+    if (saved !== null) return JSON.parse(saved);
+  } catch { /* Fall back to the demo schedule. */ }
+  return [
+    { id: 'APT-CP-1042', patient_id: 'patient-demo-001', patient_name: 'Mariam Adel', patient_email: 'mariam.adel@example.com', patient_phone: '+20 100 555 0148', department: 'Cardiology', doctor: 'Dr. Nour Hassan', appointment_type: 'In-person consultation', appointment_date: addDaysISO(2), appointment_time: '10:00 AM', reason: 'Routine heart check-up', status: 'Confirmed', created_at: new Date().toISOString() },
+    { id: 'APT-CP-1043', patient_id: 'patient-demo-001', patient_name: 'Mariam Adel', patient_email: 'mariam.adel@example.com', patient_phone: '+20 100 555 0148', department: 'Dermatology', doctor: 'Dr. Jana Mostafa', appointment_type: 'Follow-up visit', appointment_date: addDaysISO(7), appointment_time: '12:30 PM', reason: 'Skin consultation', status: 'Pending', created_at: new Date().toISOString() },
+    { id: 'APT-CP-1044', patient_id: 'patient-demo-002', patient_name: 'Omar Khaled', patient_email: 'omar.khaled@example.com', patient_phone: '+20 101 555 0172', department: 'Orthopedics', doctor: 'Dr. Youssef Kamal', appointment_type: 'Diagnostic consultation', appointment_date: addDaysISO(1), appointment_time: '11:00 AM', reason: 'Knee pain', status: 'Pending', created_at: new Date().toISOString() },
+    { id: 'APT-CP-1045', patient_id: 'patient-demo-003', patient_name: 'Salma Nader', patient_email: 'salma.nader@example.com', patient_phone: '+20 102 555 0126', department: 'Internal Medicine', doctor: 'Dr. Salma Youssef', appointment_type: 'In-person consultation', appointment_date: addDaysISO(-4), appointment_time: '09:30 AM', reason: 'General check-up', status: 'Completed', created_at: new Date().toISOString() },
+  ];
+}
+
+function loadPatientProfile() {
+  try {
+    const saved = window.localStorage.getItem('carepoint-patient-profile');
+    return saved ? JSON.parse(saved) : null;
+  } catch { return null; }
+}
+
 function App() {
   const [data, setData] = useState(null);
   const [authUser, setAuthUser] = useState(null);
+  const [patientProfile, setPatientProfile] = useState(loadPatientProfile);
+  const [appointments, setAppointments] = useState(loadPreviewAppointments);
   const [authChecking, setAuthChecking] = useState(true);
   const [history, setHistory] = useState([]);
   const [page, setPage] = useState('dashboard');
@@ -125,6 +155,37 @@ function App() {
   const [forecastError, setForecastError] = useState('');
   const [range, setRange] = useState('all');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const saveAppointments = (nextAppointments) => {
+    setAppointments(nextAppointments);
+    try { window.localStorage.setItem('carepoint-preview-appointments', JSON.stringify(nextAppointments)); } catch { /* Session-only preview fallback. */ }
+  };
+
+  const startPatientPreview = () => {
+    const profile = patientProfile || {
+      id: 'patient-demo-001',
+      full_name: 'Mariam Adel',
+      email: 'mariam.adel@example.com',
+      phone: '+20 100 555 0148',
+      date_of_birth: '1998-04-12',
+      emergency_contact: '',
+    };
+    setPatientProfile(profile);
+    try {
+      window.localStorage.setItem('carepoint-patient-profile', JSON.stringify(profile));
+      window.localStorage.setItem('icu-insight-patient-session', JSON.stringify({ id: profile.id, role: 'patient' }));
+    } catch { /* The patient portal still works for this session. */ }
+    setAuthUser({ ...profile, role: 'patient' });
+    setData(null);
+    setLoading(false);
+  };
+
+  const savePatientProfile = (profile) => {
+    setPatientProfile(profile);
+    setAuthUser({ ...profile, role: 'patient' });
+    try { window.localStorage.setItem('carepoint-patient-profile', JSON.stringify(profile)); } catch { /* Session-only preview fallback. */ }
+    saveAppointments(appointments.map(item => item.patient_id === profile.id ? { ...item, patient_name: profile.full_name, patient_email: profile.email, patient_phone: profile.phone } : item));
+  };
+
   const [theme, setTheme] = useState(() => {
     try {
       return window.localStorage.getItem('icu-insight-theme') === 'pink' ? 'pink' : 'classic';
@@ -175,6 +236,20 @@ function App() {
   };
 
   useEffect(() => {
+    try {
+      const patientSession = window.localStorage.getItem('icu-insight-patient-session');
+      if (patientSession) {
+        const profile = loadPatientProfile();
+        if (profile) {
+          setPatientProfile(profile);
+          setAuthUser({ ...profile, role: 'patient' });
+          setLoading(false);
+          setAuthChecking(false);
+          return () => {};
+        }
+        window.localStorage.removeItem('icu-insight-patient-session');
+      }
+    } catch { /* Continue to the regular server-authenticated session. */ }
     let active = true;
     apiFetch('/api/v1/auth/me').then(async response => {
       if (!response.ok) return null;
@@ -223,10 +298,21 @@ function App() {
   const visibleNavItems = navItems.filter((item) => !item.roles || item.roles.includes(authUser?.role));
   const roleInfo = ROLE_PRESENTATION[authUser?.role] || ROLE_PRESENTATION.user;
   const goTo = (id) => { if (!visibleNavItems.some((item) => item.id === id)) return; setPage(id); setSidebarOpen(false); };
-  const signOut = async () => { try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }); } finally { setAuthUser(null); setData(null); setHistory([]); setLoading(false); setPage('dashboard'); } };
+  const signOut = async () => {
+    if (authUser?.role === 'patient') {
+      try { window.localStorage.removeItem('icu-insight-patient-session'); } catch { /* Ignore storage errors. */ }
+      setAuthUser(null); setLoading(false); setPage('dashboard');
+      return;
+    }
+    try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }); }
+    finally { setAuthUser(null); setData(null); setHistory([]); setLoading(false); setPage('dashboard'); }
+  };
 
   if (authChecking) { return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">Checking secure session…</div></div>; }
-  if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); loadData(); }} theme={theme} onToggleTheme={toggleTheme} />; }
+  if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); loadData(); }} onPatientAccess={startPatientPreview} theme={theme} onToggleTheme={toggleTheme} />; }
+  if (authUser.role === 'patient') {
+    return <PatientPortal patient={patientProfile || authUser} appointments={appointments} onAppointmentsChange={saveAppointments} onProfileChange={savePatientProfile} onSignOut={signOut} theme={theme} onToggleTheme={toggleTheme} />;
+  }
   if (loading) {
     return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">ICU Capacity Intelligence</div><div className="loading-sub">Loading the Texas historical series and trained model…</div><div className="loading-track"><span /></div></div>;
   }
@@ -238,7 +324,7 @@ function App() {
   const overview = data.overview;
   const metrics = data.metrics;
   const latestDataPoint = data.history[data.history.length - 1];
-  const menuIcon = page === 'dashboard' ? LayoutDashboard : page === 'forecast' ? Sparkles : page === 'alerts' ? ShieldAlert : page === 'scenarios' ? SlidersHorizontal : page === 'insights' ? Lightbulb : page === 'evaluation' ? BarChart3 : page === 'workspace' ? Database : FileText;
+  const menuIcon = page === 'dashboard' ? LayoutDashboard : page === 'forecast' ? Sparkles : page === 'alerts' ? ShieldAlert : page === 'scenarios' ? SlidersHorizontal : page === 'insights' ? Lightbulb : page === 'evaluation' ? BarChart3 : page === 'appointments' ? CalendarDays : page === 'workspace' ? Database : FileText;
   const PageIcon = menuIcon;
 
   return (
@@ -296,6 +382,7 @@ function App() {
           {page === 'insights' && <InsightsPage apiFetch={apiFetch} />}
           {page === 'evaluation' && <EvaluationPage data={data} metrics={metrics} />}
           {page === 'project' && <ProjectPage data={data} />}
+          {page === 'appointments' && visibleNavItems.some((item) => item.id === 'appointments') && <AppointmentsWorkspace appointments={appointments} onAppointmentsChange={saveAppointments} />}
           {page === 'workspace' && visibleNavItems.some((item) => item.id === 'workspace') && <WorkspacePage apiFetch={apiFetch} apiBase={API} user={authUser} />}
           <footer className="page-footer"><span>ICU CAPACITY INTELLIGENCE <b>•</b> ACADEMIC ML PROJECT</span><span>Historical HHS state-level series · Texas (TX)</span></footer>
         </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck, UserRound } from 'lucide-react';
+import { Activity, ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck, UserRound, CalendarDays, Hospital } from 'lucide-react';
 
 const DEMO_USERS = [
   { role: 'System Administrator', description: 'Account access, data governance and audit trail.', email: 'admin@icuinsight.com', password: 'Admin@ICU2026!', accent: 'violet' },
@@ -7,7 +7,7 @@ const DEMO_USERS = [
   { role: 'Clinical Viewer', description: 'Read analytics and run personal planning simulations.', email: 'user@icuinsight.com', password: 'User@ICU2026!', accent: 'blue' },
 ];
 
-export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme }) {
+export default function LoginScreen({ apiFetch, onSuccess, onPatientAccess, theme, onToggleTheme }) {
   const [mode, setMode] = useState('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -58,6 +58,12 @@ export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme 
       <button type="button" className="auth-mode-toggle" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setPassword(''); }}>{mode === 'login' ? 'New to ICU Insight? Create a Clinical Viewer account' : 'Already have an account? Sign in'}</button>
       {mode === 'login' && <><div className="demo-login-title">DEMO ACCESS <span>Choose a role to fill its test credentials</span></div>
       <div className="demo-login-list">{DEMO_USERS.map(item => <button key={item.role} type="button" className={`demo-login demo-${item.accent}`} onClick={() => { setEmail(item.email); setPassword(item.password); setError(''); }}><span>{item.role}</span><small>{item.email}</small><em>{item.description}</em><b>Fill demo login</b></button>)}</div></>}
+      {mode === 'login' && <section className="patient-entry-card">
+        <div className="patient-entry-icon"><Hospital size={23} /></div>
+        <div className="patient-entry-copy"><b>Looking to book a hospital visit?</b><span>Open the patient portal to explore appointments, booking and profile management.</span></div>
+        <button type="button" onClick={onPatientAccess}>Patient portal <ArrowRight size={16} /></button>
+        <small>Interactive preview · Demo patient profile</small>
+      </section>}
       <div className="auth-footnote">Historical research application · Texas state-level data · 7-day horizon</div>
     </section>
   </main>;
