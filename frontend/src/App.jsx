@@ -250,7 +250,6 @@ function App() {
           <div><div className="brand-title">ICU<span>/</span>INSIGHT</div><div className="brand-subtitle">CAPACITY INTELLIGENCE</div></div>
           <button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
         </div>
-        {theme === 'pink' && <div className="theme-decoration" aria-hidden="true">🎀 <span>🦆</span> ♡</div>}
         <div className="workspace-label">WORKSPACE</div>
         <div className="nav-stack">
           {visibleNavItems.map((item) => {
