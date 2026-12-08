@@ -248,7 +248,7 @@ function App() {
   if (authChecking) { return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">Checking secure session…</div></div>; }
   if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); if (user.role !== 'patient' && user.role !== 'reception') loadData(); }} theme={theme} onToggleTheme={toggleTheme} />; }
   if (authUser.role === 'patient') {
-    return <PatientPortal patient={authUser} apiFetch={apiFetch} onSignOut={signOut} theme={theme} onToggleTheme={toggleTheme} />;
+    return <PatientPortal patient={authUser} apiFetch={apiFetch} onSignOut={signOut} theme={theme} onSetTheme={setTheme} />;
   }
   if (authUser.role === 'reception') {
     return <div className="hospital-patient-shell"><main className="hospital-patient-main">
