@@ -31,6 +31,13 @@ export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme 
   };
 
   return <main className="auth-screen">
+    <div className="pink-background-decorations" aria-hidden="true">
+      <span className="pink-decor pink-decor-1">🎀</span>
+      <span className="pink-decor pink-decor-2">🦆</span>
+      <span className="pink-decor pink-decor-3">🎀</span>
+      <span className="pink-decor pink-decor-4">🦆</span>
+      <span className="pink-decor pink-decor-5">♡</span>
+    </div>
     <button type="button" className="theme-toggle auth-theme-toggle" onClick={onToggleTheme} aria-pressed={theme === 'pink'} title={theme === 'pink' ? 'Switch to classic theme' : 'Switch to pink theme'}>{theme === 'pink' ? '🌙 Classic' : '🎀 Pink theme'}</button>
     <div className="auth-backdrop-grid" />
     <div className="auth-orb auth-orb-one" /><div className="auth-orb auth-orb-two" />
