@@ -36,7 +36,6 @@ export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme 
     <div className="auth-orb auth-orb-one" /><div className="auth-orb auth-orb-two" />
     <section className="auth-card">
       <div className="auth-brand"><span className="auth-brand-icon"><Activity size={24} /></span><div><strong>ICU<span>/</span>INSIGHT</strong><small>CAPACITY INTELLIGENCE</small></div></div>
-      {theme === 'pink' && <div className="auth-theme-decoration" aria-hidden="true">🎀 ｡･:*:･ﾟ♡  🦆  ♡ﾟ･:*:･｡</div>}
       <div className="auth-kicker"><ShieldCheck size={14} /> SECURE PROJECT WORKSPACE</div>
       <h1>{mode === 'login' ? <>Welcome <span>back.</span></> : <>Create your <span>account.</span></>}</h1>
       <p className="auth-intro">{mode === 'login' ? 'Sign in to your hospital capacity workspace. Available actions depend on your assigned role.' : 'Create a Clinical Viewer account to review aggregate analytics and run personal planning simulations.'}</p>
