@@ -602,3 +602,17 @@ def test_50_patient_cannot_read_or_update_another_patients_booking(client):
     assert all(item["id"] != appointment_id for item in own.json()["items"])
     forbidden = client.patch(f"/api/v1/patient/appointments/{appointment_id}", json={"status": "Cancelled"})
     assert forbidden.status_code == 404
+
+
+
+def test_51_seeded_patient_demo_account_can_sign_in_and_open_patient_portal(client):
+    response = client.post("/api/v1/auth/login", json={
+        "email": "patient@icuinsight.com",
+        "password": "Patient@ICU2026!",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["role"] == "patient"
+    profile = client.get("/api/v1/patient/profile")
+    assert profile.status_code == 200, profile.text
+    assert profile.json()["profile"]["full_name"] == "Mariam Adel (Demo Patient)"
+    assert client.get("/api/v1/dashboard").status_code == 403
