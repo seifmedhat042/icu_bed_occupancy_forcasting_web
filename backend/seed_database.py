@@ -126,6 +126,43 @@ def ensure_demo_accounts(db) -> list[User]:
     return accounts
 
 
+
+def ensure_demo_patient_account() -> None:
+    """Provision the dedicated patient demo account without reseeding ICU data."""
+    db = SessionLocal()
+    try:
+        spec = next(item for item in DEMO_ACCOUNTS if item["role"] == "patient")
+        item = db.scalar(select(User).where(User.email == spec["email"]))
+        if item is None:
+            item = User(
+                email=spec["email"],
+                full_name=spec["full_name"],
+                password_hash=hash_password(spec["password"]),
+                role="patient",
+                is_active=True,
+            )
+            db.add(item)
+            db.flush()
+        else:
+            item.full_name = spec["full_name"]
+            item.role = "patient"
+            item.is_active = True
+
+        profile = db.scalar(select(PatientProfile).where(PatientProfile.user_id == item.id))
+        if profile is None:
+            profile = PatientProfile(user_id=item.id)
+            db.add(profile)
+        profile.phone = spec["phone"]
+        profile.date_of_birth = spec["date_of_birth"]
+        profile.emergency_contact = spec["emergency_contact"]
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def seed_database(force: bool = False) -> None:
     init_db()
     db = SessionLocal()
