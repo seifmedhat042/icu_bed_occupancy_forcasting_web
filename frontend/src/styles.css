@@ -302,6 +302,65 @@ h1, h2, h3, p { margin-top: 0; }
 @media(max-width:650px){.page-heading-actions{width:100%}.page-heading-actions button{flex:1}.alert-settings-form,.scenario-form{grid-template-columns:1fr}.alert-settings-form button,.scenario-form button{justify-self:stretch}.alert-history-item{flex-wrap:wrap}.alert-actions{width:100%;justify-content:flex-start}.scenario-chart{height:230px}}
 
 
+
+
+/* Small Pink Bow accents live on selected buttons, not in standalone rows. */
+:root[data-theme="pink"] .primary-button::after,
+:root[data-theme="pink"] .run-button::after,
+:root[data-theme="pink"] .auth-submit::after {
+  content: "🦆";
+  display: inline-block;
+  flex: 0 0 auto;
+  margin-left: 3px;
+  font-size: 13px;
+  line-height: 1;
+  filter: saturate(.9);
+}
+:root[data-theme="pink"] .secondary-button::after,
+:root[data-theme="pink"] .workspace-action::after {
+  content: "🎀";
+  display: inline-block;
+  flex: 0 0 auto;
+  margin-left: 3px;
+  font-size: 13px;
+  line-height: 1;
+}
+:root[data-theme="pink"] .nav-item.active::after {
+  content: "🎀";
+  display: inline-block;
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 1;
+  opacity: .9;
+}
+:root[data-theme="pink"] .demo-login {
+  position: relative;
+  padding-right: 27px;
+}
+:root[data-theme="pink"] .demo-login::after {
+  content: "🎀";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 12px;
+  line-height: 1;
+  pointer-events: none;
+}
+:root[data-theme="pink"] .theme-toggle {
+  color: #8a4567;
+  border-color: rgba(224, 126, 169, .34);
+  background: rgba(255, 221, 236, .72);
+}
+@media (max-width: 680px) {
+  :root[data-theme="pink"] .nav-item.active::after { font-size: 10px; }
+  :root[data-theme="pink"] .primary-button::after,
+  :root[data-theme="pink"] .run-button::after,
+  :root[data-theme="pink"] .secondary-button::after,
+  :root[data-theme="pink"] .workspace-action::after,
+  :root[data-theme="pink"] .auth-submit::after { font-size: 11px; }
+}
+
 /* Pink Bow theme: soft pastel surfaces with readable plum text */
 .theme-toggle {
   display: inline-flex;
@@ -330,21 +389,6 @@ h1, h2, h3, p { margin-top: 0; }
   right: 24px;
   z-index: 4;
 }
-.theme-decoration {
-  margin: -19px 0 20px;
-  padding: 0 12px;
-  color: #d56e9c;
-  font-size: 13px;
-  letter-spacing: .13em;
-}
-.theme-decoration span { display: inline-block; transform: translateY(1px); }
-.auth-theme-decoration {
-  margin: -2px 0 15px;
-  color: #c86c96;
-  font-size: 13px;
-  letter-spacing: .12em;
-}
-
 :root[data-theme="pink"] {
   color-scheme: light;
   --bg: #fff7fb;
