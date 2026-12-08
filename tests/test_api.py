@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from tempfile import gettempdir
+from datetime import date, timedelta
 
 TEST_DB = Path(gettempdir()) / f"icu_capacity_test_{os.getpid()}.db"
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB.as_posix()}"
@@ -264,8 +265,12 @@ def test_32_public_registration_creates_standard_user_with_session(client):
         "email": "self.registered@icuinsight.com", "full_name": "Self Registered", "password": "RegisteredPass!2026"
     })
     assert response.status_code == 201
-    assert response.json()["user"]["role"] == "user"
-    assert client.get("/api/v1/auth/me").status_code == 200
+    assert response.json()["user"]["role"] == "patient"
+    assert client.get("/api/v1/auth/me").json()["user"]["role"] == "patient"
+    assert client.get("/api/v1/dashboard").status_code == 403
+    profile = client.get("/api/v1/patient/profile")
+    assert profile.status_code == 200
+    assert profile.json()["profile"]["email"] == "self.registered@icuinsight.com"
 
 
 def test_33_public_registration_cannot_choose_privileged_role(client):
@@ -458,3 +463,136 @@ def test_46_staff_can_manually_evaluate_latest_forecast_for_alerts(client):
     assert body["forecast"]["horizon_days"] == 7
     assert body["severity"] in {"Normal", "Warning", "Critical", "High Risk"}
     assert "alert" in body
+
+
+
+def _next_clinic_day() -> date:
+    day = date.today() + timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    return day
+
+
+def register_patient(client: TestClient, email: str, name: str):
+    response = client.post("/api/v1/auth/register", json={
+        "email": email,
+        "full_name": name,
+        "password": "PatientPass!2026",
+        "phone": "+20 100 123 4567",
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["user"]["role"] == "patient"
+    return response.json()["user"]
+
+
+def test_47_patient_can_book_cancel_and_release_a_doctor_slot(client):
+    patient = register_patient(client, "booking.patient.one@example.com", "Booking Patient One")
+    catalog = client.get("/api/v1/hospital/catalog")
+    assert catalog.status_code == 200, catalog.text
+    doctors = catalog.json()["departments"]
+    doctor = next(item["doctors"][0] for item in doctors if item["name"] == "Cardiology")
+    appointment_day = _next_clinic_day()
+    availability = client.get("/api/v1/hospital/availability", params={
+        "doctor_id": doctor["id"], "appointment_date": appointment_day.isoformat()
+    })
+    assert availability.status_code == 200, availability.text
+    slot = availability.json()["available_slots"][0]
+
+    booking = client.post("/api/v1/patient/appointments", json={
+        "doctor_id": doctor["id"],
+        "appointment_date": appointment_day.isoformat(),
+        "appointment_time": slot,
+        "appointment_type": "In-person consultation",
+        "reason": "Routine consultation",
+    })
+    assert booking.status_code == 201, booking.text
+    appointment = booking.json()
+    assert appointment["status"] == "Pending"
+    assert appointment["patient_id"] == patient["id"]
+    assert appointment["reference_code"].startswith("CP-")
+
+    # A second booking for the same doctor/date/time must fail.
+    second = register_patient(client, "booking.patient.two@example.com", "Booking Patient Two")
+    conflict = client.post("/api/v1/patient/appointments", json={
+        "doctor_id": doctor["id"],
+        "appointment_date": appointment_day.isoformat(),
+        "appointment_time": slot,
+        "appointment_type": "In-person consultation",
+        "reason": "Another patient",
+    })
+    assert conflict.status_code == 409
+
+    # The owner can cancel the request, releasing the slot for another patient.
+    cancelled = client.patch(f"/api/v1/patient/appointments/{appointment['id']}", json={"status": "Cancelled"})
+    assert cancelled.status_code == 200, cancelled.text
+    register_patient(client, "booking.patient.three@example.com", "Booking Patient Three")
+    released = client.post("/api/v1/patient/appointments", json={
+        "doctor_id": doctor["id"],
+        "appointment_date": appointment_day.isoformat(),
+        "appointment_time": slot,
+        "appointment_type": "Follow-up visit",
+        "reason": "Follow-up",
+    })
+    assert released.status_code == 201, released.text
+
+
+def test_48_patient_profile_updates_are_saved_to_database(client):
+    register_patient(client, "profile.patient@example.com", "Profile Patient")
+    response = client.patch("/api/v1/patient/profile", json={
+        "full_name": "Profile Patient Updated",
+        "phone": "+20 111 222 3333",
+        "date_of_birth": "1999-02-14",
+        "emergency_contact": "Family contact +20 100 000 0000",
+    })
+    assert response.status_code == 200, response.text
+    profile = response.json()["profile"]
+    assert profile["full_name"] == "Profile Patient Updated"
+    assert profile["phone"] == "+20 111 222 3333"
+    assert profile["date_of_birth"] == "1999-02-14"
+    assert client.get("/api/v1/patient/profile").json()["profile"]["full_name"] == "Profile Patient Updated"
+
+
+def test_49_reception_role_can_manage_appointments_but_not_icu_analytics(client):
+    sign_in(client, "admin")
+    created = client.post("/api/v1/admin/users", json={
+        "email": "reception.demo@icuinsight.com",
+        "full_name": "Reception Demo",
+        "password": "Reception@ICU2026!",
+        "role": "reception",
+    })
+    assert created.status_code == 201, created.text
+    assert created.json()["role"] == "reception"
+
+    login = client.post("/api/v1/auth/login", json={
+        "email": "reception.demo@icuinsight.com",
+        "password": "Reception@ICU2026!",
+    })
+    assert login.status_code == 200, login.text
+    assert client.get("/api/v1/appointments").status_code == 200
+    assert client.get("/api/v1/dashboard").status_code == 403
+    assert client.get("/api/v1/observations").status_code == 403
+    assert client.get("/api/v1/admin/users").status_code == 403
+
+
+def test_50_patient_cannot_read_or_update_another_patients_booking(client):
+    register_patient(client, "patient.owner@example.com", "Patient Owner")
+    catalog = client.get("/api/v1/hospital/catalog").json()
+    doctor = catalog["departments"][0]["doctors"][0]
+    appointment_day = _next_clinic_day()
+    slots = client.get("/api/v1/hospital/availability", params={
+        "doctor_id": doctor["id"], "appointment_date": appointment_day.isoformat()
+    }).json()["available_slots"]
+    booking = client.post("/api/v1/patient/appointments", json={
+        "doctor_id": doctor["id"], "appointment_date": appointment_day.isoformat(),
+        "appointment_time": slots[0], "appointment_type": "In-person consultation",
+    })
+    assert booking.status_code == 201, booking.text
+    appointment_id = booking.json()["id"]
+
+    client.post("/api/v1/auth/logout")
+    register_patient(client, "patient.other@example.com", "Other Patient")
+    own = client.get("/api/v1/patient/appointments")
+    assert own.status_code == 200
+    assert all(item["id"] != appointment_id for item in own.json()["items"])
+    forbidden = client.patch(f"/api/v1/patient/appointments/{appointment_id}", json={"status": "Cancelled"})
+    assert forbidden.status_code == 404
