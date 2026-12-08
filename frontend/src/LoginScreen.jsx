@@ -5,6 +5,7 @@ const DEMO_USERS = [
   { role: 'System Administrator', description: 'Account access, data governance and audit trail.', email: 'admin@icuinsight.com', password: 'Admin@ICU2026!', accent: 'violet' },
   { role: 'ICU Operations Manager', description: 'Forecasts, dataset imports and operational reports.', email: 'staff@icuinsight.com', password: 'Staff@ICU2026!', accent: 'cyan' },
   { role: 'Clinical Viewer', description: 'Read analytics and run personal planning simulations.', email: 'user@icuinsight.com', password: 'User@ICU2026!', accent: 'blue' },
+  { role: 'Patient Demo Account', description: 'Book visits, view appointments and update a patient profile.', email: 'patient@icuinsight.com', password: 'Patient@ICU2026!', accent: 'pink' },
 ];
 
 export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme }) {
@@ -57,7 +58,7 @@ export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme 
         <button className="auth-submit" type="submit" disabled={busy}>{busy ? (mode === 'register' ? 'Creating account…' : 'Signing in…') : (mode === 'register' ? 'Create patient account' : 'Sign in')} <ArrowRight size={17} /></button>
       </form>
       <button type="button" className="auth-mode-toggle" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setPassword(''); }}>{mode === 'login' ? 'New to CarePoint? Create a patient account' : 'Already have an account? Sign in'}</button>
-      {mode === 'login' && <><div className="demo-login-title">DEMO ACCESS <span>Use an administrator-created staff account</span></div>
+      {mode === 'login' && <><div className="demo-login-title">DEMO ACCESS <span>Select a role to fill its demo credentials</span></div>
       <div className="demo-login-list">{DEMO_USERS.map(item => <button key={item.role} type="button" className={`demo-login demo-${item.accent}`} onClick={() => { setEmail(item.email); setPassword(item.password); setError(''); }}><span>{item.role}</span><small>{item.email}</small><em>{item.description}</em><b>Fill demo login</b></button>)}</div></>}
       {mode === 'login' && <section className="patient-entry-card">
         <div className="patient-entry-icon"><Hospital size={23} /></div>
