@@ -70,10 +70,14 @@ function PatientNav({ active, onChange, onSignOut, patient }) {
   </aside>;
 }
 
-function PatientHeader({ title, subtitle, patient, onSignOut, onProfile }) {
+function PatientHeader({ title, subtitle, patient, onSignOut, onProfile, theme, onSetTheme }) {
   return <header className="hospital-patient-header">
     <div><div className="hospital-eyebrow">CAREPOINT PATIENT PORTAL</div><h1>{title}</h1><p>{subtitle}</p></div>
     <div className="hospital-header-actions"><span className="hospital-header-date"><CalendarDays size={15} /> {formatDate(todayISO(), { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+      <div className="hospital-theme-options" role="group" aria-label="Choose appearance theme">
+        <button type="button" className={theme === 'classic' ? 'hospital-theme-option active' : 'hospital-theme-option'} aria-pressed={theme === 'classic'} onClick={() => onSetTheme('classic')}>🌙 Classic</button>
+        <button type="button" className={theme === 'pink' ? 'hospital-theme-option active' : 'hospital-theme-option'} aria-pressed={theme === 'pink'} onClick={() => onSetTheme('pink')}>🎀 Pink Bow</button>
+      </div>
       <button className="hospital-profile-chip" onClick={onProfile}><span className="hospital-avatar">{initials(patient.full_name)}</span><span><b>{patient.full_name || 'Patient'}</b><small>My profile</small></span><ChevronDown size={15} /></button>
       <button className="hospital-mobile-signout" onClick={onSignOut} title="Sign out"><LogOut size={17} /></button>
     </div>
@@ -270,7 +274,7 @@ function PatientProfile({ patient, apiFetch, onSaved }) {
   </div>;
 }
 
-export function PatientPortal({ patient: initialPatient, apiFetch, onSignOut, theme, onToggleTheme }) {
+export function PatientPortal({ patient: initialPatient, apiFetch, onSignOut, theme, onSetTheme }) {
   const [patient, setPatient] = useState(initialPatient);
   const [appointments, setAppointments] = useState([]);
   const [catalog, setCatalog] = useState({ departments: [], time_slots: [] });
@@ -358,7 +362,7 @@ export function PatientPortal({ patient: initialPatient, apiFetch, onSignOut, th
   return <div className="hospital-patient-shell">
     <PatientNav active={active} onChange={id => { setActive(id); setConfirmation(null); setReschedule(null); setActionError(''); }} onSignOut={onSignOut} patient={patient} />
     <main className="hospital-patient-main">
-      <PatientHeader title={active === 'overview' ? 'Your care dashboard' : active === 'book' ? 'Book an appointment' : active === 'appointments' ? 'My appointments' : 'My profile'} subtitle={active === 'overview' ? 'A simple place to manage your hospital visits.' : active === 'book' ? 'Find the right specialist and reserve your visit.' : active === 'appointments' ? 'All your bookings, in one organised timeline.' : 'Your personal information and contact details.'} patient={patient} onSignOut={onSignOut} onProfile={() => setActive('profile')} />
+      <PatientHeader title={active === 'overview' ? 'Your care dashboard' : active === 'book' ? 'Book an appointment' : active === 'appointments' ? 'My appointments' : 'My profile'} subtitle={active === 'overview' ? 'A simple place to manage your hospital visits.' : active === 'book' ? 'Find the right specialist and reserve your visit.' : active === 'appointments' ? 'All your bookings, in one organised timeline.' : 'Your personal information and contact details.'} patient={patient} onSignOut={onSignOut} onProfile={() => setActive('profile')} theme={theme} onSetTheme={onSetTheme} />
       {confirmation && <div className="hospital-confirmation-banner"><CheckCircle2 size={20} /><div><b>Appointment request submitted</b><span>Your reference is {confirmation.reference_code}. The reception team will review your request.</span></div><button onClick={() => { setConfirmation(null); setActive('appointments'); }}>View booking <ArrowRight size={15} /></button><button className="dismiss" onClick={() => setConfirmation(null)} aria-label="Dismiss"><X size={16} /></button></div>}
       {actionError && <div className="hospital-form-error" role="alert">{actionError}</div>}
       {active === 'overview' && <PatientOverview patient={patient} appointments={patientAppointments} onNavigate={setActive} onCancel={cancelAppointment} onReschedule={startReschedule} />}
@@ -368,7 +372,7 @@ export function PatientPortal({ patient: initialPatient, apiFetch, onSignOut, th
         <PatientAppointments appointments={patientAppointments} onCancel={cancelAppointment} onReschedule={startReschedule} />
       </div>}
       {active === 'profile' && <PatientProfile patient={patient} apiFetch={apiFetch} onSaved={saveProfile} />}
-      <footer className="hospital-patient-footer"><span>CAREPOINT+ · PATIENT SERVICES</span><span>For emergencies, contact local emergency services.</span><button type="button" className="hospital-theme-toggle" onClick={onToggleTheme}>{theme === 'pink' ? '🌙 Classic theme' : '🎀 Pink theme'}</button></footer>
+      <footer className="hospital-patient-footer"><span>CAREPOINT+ · PATIENT SERVICES</span><span>For emergencies, contact local emergency services.</span></footer>
     </main>
   </div>;
 }
