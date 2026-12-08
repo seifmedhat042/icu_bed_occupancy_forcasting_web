@@ -4,13 +4,14 @@ import csv
 import json
 import io
 from pathlib import Path
+from datetime import date
 
 import pandas as pd
 from sqlalchemy import select
 
 from .database import SessionLocal, init_db
 from .models import (AuditLog, BacktestPrediction, DailyObservation, Dataset, ForecastRun,
-                     ModelRegistry, Notification, ReportJob, User, utcnow)
+                     ModelRegistry, Notification, ReportJob, User, PatientProfile, utcnow)
 from .security import hash_password
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -77,6 +78,15 @@ DEMO_ACCOUNTS = [
         "password": "User@ICU2026!",
         "role": "user",
     },
+    {
+        "email": "patient@icuinsight.com",
+        "full_name": "Mariam Adel (Demo Patient)",
+        "password": "Patient@ICU2026!",
+        "role": "patient",
+        "phone": "+20 100 555 0148",
+        "date_of_birth": date(1998, 4, 12),
+        "emergency_contact": "Demo family contact · +20 100 555 0149",
+    },
 ]
 
 
@@ -102,6 +112,15 @@ def ensure_demo_accounts(db) -> list[User]:
         else:
             item.full_name = spec["full_name"]
             item.role = spec["role"]
+        if spec["role"] == "patient":
+            profile = db.scalar(select(PatientProfile).where(PatientProfile.user_id == item.id))
+            if profile is None:
+                db.add(PatientProfile(
+                    user_id=item.id,
+                    phone=spec["phone"],
+                    date_of_birth=spec["date_of_birth"],
+                    emergency_contact=spec["emergency_contact"],
+                ))
         accounts.append(item)
     db.commit()
     return accounts
