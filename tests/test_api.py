@@ -522,9 +522,15 @@ def test_47_patient_can_book_cancel_and_release_a_doctor_slot(client):
     })
     assert conflict.status_code == 409
 
-    # The owner can cancel the request, releasing the slot for another patient.
+    # Switch back to the booking owner, cancel the request, and release the slot.
+    client.post("/api/v1/auth/logout")
+    owner_login = client.post("/api/v1/auth/login", json={
+        "email": "booking.patient.one@example.com", "password": "PatientPass!2026"
+    })
+    assert owner_login.status_code == 200, owner_login.text
     cancelled = client.patch(f"/api/v1/patient/appointments/{appointment['id']}", json={"status": "Cancelled"})
     assert cancelled.status_code == 200, cancelled.text
+    client.post("/api/v1/auth/logout")
     register_patient(client, "booking.patient.three@example.com", "Booking Patient Three")
     released = client.post("/api/v1/patient/appointments", json={
         "doctor_id": doctor["id"],
