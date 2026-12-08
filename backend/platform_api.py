@@ -63,6 +63,35 @@ class UserRoleUpdateBody(BaseModel):
     role: str = Field(pattern="^(super_admin|staff|user|reception)$")
 
 
+class PatientProfileUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    full_name: str | None = Field(default=None, min_length=2, max_length=160)
+    email: EmailStr | None = None
+    phone: str | None = Field(default=None, max_length=40)
+    date_of_birth: date | None = None
+    emergency_contact: str | None = Field(default=None, max_length=180)
+
+
+class AppointmentCreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    doctor_id: int = Field(gt=0)
+    appointment_date: date
+    appointment_time: str = Field(pattern=r"^(0[1-9]|1[0-2]):(00|30) (AM|PM)$")
+    appointment_type: str = Field(default="In-person consultation", pattern="^(In-person consultation|Follow-up visit|Diagnostic consultation)$")
+    reason: str = Field(default="", max_length=500)
+
+
+class AppointmentUpdateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    appointment_date: date | None = None
+    appointment_time: str | None = Field(default=None, pattern=r"^(0[1-9]|1[0-2]):(00|30) (AM|PM)$")
+    status: str | None = Field(default=None, pattern="^(Cancelled)$")
+
+
+class AppointmentStatusBody(BaseModel):
+    status: str = Field(pattern="^(Pending|Confirmed|Cancelled|Completed)$")
+
+
 class AdminPasswordResetBody(BaseModel):
     new_password: str = Field(min_length=10, max_length=128)
 
