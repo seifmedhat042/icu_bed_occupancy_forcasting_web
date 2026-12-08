@@ -154,7 +154,7 @@ def test_19_super_admin_can_list_seeded_roles(client):
     sign_in(client, "admin")
     response = client.get("/api/v1/admin/users")
     assert response.status_code == 200
-    assert {x["role"] for x in response.json()["items"]} == {"super_admin", "staff", "user"}
+    assert {x["role"] for x in response.json()["items"]} == {"super_admin", "staff", "user", "patient"}
 
 
 def test_20_super_admin_can_create_user(client):
