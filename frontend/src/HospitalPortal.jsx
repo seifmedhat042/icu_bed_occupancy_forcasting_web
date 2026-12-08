@@ -240,7 +240,7 @@ function PatientProfile({ patient, apiFetch, onSaved }) {
       const response = await apiFetch('/api/v1/patient/profile', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(draft),
+        body: JSON.stringify({ ...draft, date_of_birth: draft.date_of_birth || null }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.detail || 'Could not update profile.');
