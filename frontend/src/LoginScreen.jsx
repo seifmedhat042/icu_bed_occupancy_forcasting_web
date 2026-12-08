@@ -7,9 +7,10 @@ const DEMO_USERS = [
   { role: 'Clinical Viewer', description: 'Read analytics and run personal planning simulations.', email: 'user@icuinsight.com', password: 'User@ICU2026!', accent: 'blue' },
 ];
 
-export default function LoginScreen({ apiFetch, onSuccess, onPatientAccess, theme, onToggleTheme }) {
+export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme }) {
   const [mode, setMode] = useState('login');
   const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -21,7 +22,7 @@ export default function LoginScreen({ apiFetch, onSuccess, onPatientAccess, them
     setBusy(true); setError('');
     try {
       const endpoint = mode === 'register' ? '/api/v1/auth/register' : '/api/v1/auth/login';
-      const payload = mode === 'register' ? { full_name: fullName, email, password } : { email, password };
+      const payload = mode === 'register' ? { full_name: fullName, email, password, phone } : { email, password };
       const response = await apiFetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.detail || 'Login failed.');
@@ -45,24 +46,24 @@ export default function LoginScreen({ apiFetch, onSuccess, onPatientAccess, them
       <div className="auth-brand"><span className="auth-brand-icon"><Activity size={24} /></span><div><strong>ICU<span>/</span>INSIGHT</strong><small>CAPACITY INTELLIGENCE</small></div></div>
       <div className="auth-kicker"><ShieldCheck size={14} /> SECURE PROJECT WORKSPACE</div>
       <h1>{mode === 'login' ? <>Welcome <span>back.</span></> : <>Create your <span>account.</span></>}</h1>
-      <p className="auth-intro">{mode === 'login' ? 'Sign in to your hospital capacity workspace. Available actions depend on your assigned role.' : 'Create a Clinical Viewer account to review aggregate analytics and run personal planning simulations.'}</p>
+      <p className="auth-intro">{mode === 'login' ? 'Sign in to your hospital capacity workspace. Available actions depend on your assigned role.' : 'Create a secure patient account to book hospital visits and manage your appointments.'}</p>
       <form onSubmit={submit} className="auth-form">
-        {mode === 'register' && <><label htmlFor="register-name">Full name</label><div className="auth-input"><UserRound size={17} /><input id="register-name" type="text" autoComplete="name" minLength={2} maxLength={160} required value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your name" /></div></>}
+        {mode === 'register' && <><label htmlFor="register-name">Full name</label><div className="auth-input"><UserRound size={17} /><input id="register-name" type="text" autoComplete="name" minLength={2} maxLength={160} required value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your name" /></div><label htmlFor="register-phone">Phone number</label><div className="auth-input"><Phone size={17} /><input id="register-phone" type="tel" autoComplete="tel" maxLength={40} value={phone} onChange={e => setPhone(e.target.value)} placeholder="+20 1X XXX XXXX" /></div></>}
         <label htmlFor="login-email">Email address</label>
         <div className="auth-input"><UserRound size={17} /><input id="login-email" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" /></div>
         <label htmlFor="login-password">Password</label>
         <div className="auth-input"><LockKeyhole size={17} /><input id="login-password" type={showPassword ? 'text' : 'password'} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} minLength={mode === 'register' ? 10 : 8} maxLength={128} required value={password} onChange={e => setPassword(e.target.value)} placeholder={mode === 'register' ? 'At least 10 characters' : 'Enter your password'} /><button type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
         {error && <div className="auth-error" role="alert">{error}</div>}
-        <button className="auth-submit" type="submit" disabled={busy}>{busy ? (mode === 'register' ? 'Creating account…' : 'Signing in…') : (mode === 'register' ? 'Create Clinical Viewer account' : 'Enter workspace')} <ArrowRight size={17} /></button>
+        <button className="auth-submit" type="submit" disabled={busy}>{busy ? (mode === 'register' ? 'Creating account…' : 'Signing in…') : (mode === 'register' ? 'Create patient account' : 'Sign in')} <ArrowRight size={17} /></button>
       </form>
-      <button type="button" className="auth-mode-toggle" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setPassword(''); }}>{mode === 'login' ? 'New to ICU Insight? Create a Clinical Viewer account' : 'Already have an account? Sign in'}</button>
-      {mode === 'login' && <><div className="demo-login-title">DEMO ACCESS <span>Choose a role to fill its test credentials</span></div>
+      <button type="button" className="auth-mode-toggle" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setPassword(''); }}>{mode === 'login' ? 'New to CarePoint? Create a patient account' : 'Already have an account? Sign in'}</button>
+      {mode === 'login' && <><div className="demo-login-title">DEMO ACCESS <span>Use an administrator-created staff account</span></div>
       <div className="demo-login-list">{DEMO_USERS.map(item => <button key={item.role} type="button" className={`demo-login demo-${item.accent}`} onClick={() => { setEmail(item.email); setPassword(item.password); setError(''); }}><span>{item.role}</span><small>{item.email}</small><em>{item.description}</em><b>Fill demo login</b></button>)}</div></>}
       {mode === 'login' && <section className="patient-entry-card">
         <div className="patient-entry-icon"><Hospital size={23} /></div>
-        <div className="patient-entry-copy"><b>Looking to book a hospital visit?</b><span>Open the patient portal to explore appointments, booking and profile management.</span></div>
-        <button type="button" onClick={onPatientAccess}>Patient portal <ArrowRight size={16} /></button>
-        <small>Interactive preview · Demo patient profile</small>
+        <div className="patient-entry-copy"><b>Looking to book a hospital visit?</b><span>Create a patient account to reserve a real appointment slot and track your bookings.</span></div>
+        <button type="button" onClick={() => { setMode('register'); setError(''); }}>Create account <ArrowRight size={16} /></button>
+        <small>Patient accounts are separate from staff workspaces.</small>
       </section>}
       <div className="auth-footnote">Historical research application · Texas state-level data · 7-day horizon</div>
     </section>
