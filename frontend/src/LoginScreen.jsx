@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck, UserRound, CalendarDays, Hospital } from 'lucide-react';
+import { Activity, ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck, UserRound, CalendarDays, Hospital, Phone } from 'lucide-react';
 
 const DEMO_USERS = [
   { role: 'System Administrator', description: 'Account access, data governance and audit trail.', email: 'admin@icuinsight.com', password: 'Admin@ICU2026!', accent: 'violet' },
