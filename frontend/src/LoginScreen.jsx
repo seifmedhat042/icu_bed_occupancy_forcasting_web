@@ -7,7 +7,7 @@ const DEMO_USERS = [
   { role: 'Clinical Viewer', description: 'Read analytics and run personal planning simulations.', email: 'user@icuinsight.com', password: 'User@ICU2026!', accent: 'blue' },
 ];
 
-export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme }) {
+export default function LoginScreen({ apiFetch, onSuccess, onPatientAccess, theme, onToggleTheme }) {
   const [mode, setMode] = useState('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
