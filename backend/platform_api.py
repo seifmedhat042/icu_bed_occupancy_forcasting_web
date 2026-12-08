@@ -60,7 +60,7 @@ class UserCreateBody(BaseModel):
 
 
 class UserRoleUpdateBody(BaseModel):
-    role: str = Field(pattern="^(super_admin|staff|user)$")
+    role: str = Field(pattern="^(super_admin|staff|user|reception)$")
 
 
 class AdminPasswordResetBody(BaseModel):
