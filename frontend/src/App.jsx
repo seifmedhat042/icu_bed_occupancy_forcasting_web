@@ -125,6 +125,26 @@ function App() {
   const [forecastError, setForecastError] = useState('');
   const [range, setRange] = useState('all');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    try {
+      return window.localStorage.getItem('icu-insight-theme') === 'pink' ? 'pink' : 'classic';
+    } catch {
+      return 'classic';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem('icu-insight-theme', theme);
+    } catch {
+      // The theme still works for this session when storage is unavailable.
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme(current => current === 'pink' ? 'classic' : 'pink');
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -206,7 +226,7 @@ function App() {
   const signOut = async () => { try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }); } finally { setAuthUser(null); setData(null); setHistory([]); setLoading(false); setPage('dashboard'); } };
 
   if (authChecking) { return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">Checking secure session…</div></div>; }
-  if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); loadData(); }} />; }
+  if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); loadData(); }} theme={theme} onToggleTheme={toggleTheme} />; }
   if (loading) {
     return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">ICU Capacity Intelligence</div><div className="loading-sub">Loading the Texas historical series and trained model…</div><div className="loading-track"><span /></div></div>;
   }
@@ -230,6 +250,7 @@ function App() {
           <div><div className="brand-title">ICU<span>/</span>INSIGHT</div><div className="brand-subtitle">CAPACITY INTELLIGENCE</div></div>
           <button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
         </div>
+        {theme === 'pink' && <div className="theme-decoration" aria-hidden="true">🎀 <span>🦆</span> ♡</div>}
         <div className="workspace-label">WORKSPACE</div>
         <div className="nav-stack">
           {visibleNavItems.map((item) => {
@@ -256,7 +277,7 @@ function App() {
         <header className="topbar">
           <button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
           <div className="breadcrumb"><span>Workspace</span><i>/</i><b>{visibleNavItems.find((item) => item.id === page)?.label || 'Overview'}</b></div>
-          <div className="topbar-right"><div className="state-pill"><span className="state-dot" /> TEXAS <span className="pill-divider" /> US</div><div className="data-status"><span className="status-dot" /> ARCHIVED DATA</div><div className="account-chip"><span>{authUser.full_name?.slice(0,1) || 'U'}</span><div><b>{authUser.full_name}</b><small>{roleInfo.shortLabel}</small></div></div><button className="logout-button" title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut size={15}/><span>Sign out</span></button></div>
+          <div className="topbar-right"><div className="state-pill"><span className="state-dot" /> TEXAS <span className="pill-divider" /> US</div><div className="data-status"><span className="status-dot" /> ARCHIVED DATA</div><button type="button" className="theme-toggle" onClick={toggleTheme} aria-pressed={theme === 'pink'} title={theme === 'pink' ? 'Switch to classic theme' : 'Switch to pink theme'}>{theme === 'pink' ? '🌙 Classic' : '🎀 Pink theme'}</button><div className="account-chip"><span>{authUser.full_name?.slice(0,1) || 'U'}</span><div><b>{authUser.full_name}</b><small>{roleInfo.shortLabel}</small></div></div><button className="logout-button" title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut size={15}/><span>Sign out</span></button></div>
         </header>
 
         <div className="page-content">

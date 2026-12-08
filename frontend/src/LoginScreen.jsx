@@ -7,7 +7,7 @@ const DEMO_USERS = [
   { role: 'Clinical Viewer', description: 'Read analytics and run personal planning simulations.', email: 'user@icuinsight.com', password: 'User@ICU2026!', accent: 'blue' },
 ];
 
-export default function LoginScreen({ apiFetch, onSuccess }) {
+export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme }) {
   const [mode, setMode] = useState('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -31,10 +31,12 @@ export default function LoginScreen({ apiFetch, onSuccess }) {
   };
 
   return <main className="auth-screen">
+    <button type="button" className="theme-toggle auth-theme-toggle" onClick={onToggleTheme} aria-pressed={theme === 'pink'} title={theme === 'pink' ? 'Switch to classic theme' : 'Switch to pink theme'}>{theme === 'pink' ? '🌙 Classic' : '🎀 Pink theme'}</button>
     <div className="auth-backdrop-grid" />
     <div className="auth-orb auth-orb-one" /><div className="auth-orb auth-orb-two" />
     <section className="auth-card">
       <div className="auth-brand"><span className="auth-brand-icon"><Activity size={24} /></span><div><strong>ICU<span>/</span>INSIGHT</strong><small>CAPACITY INTELLIGENCE</small></div></div>
+      {theme === 'pink' && <div className="auth-theme-decoration" aria-hidden="true">🎀 ｡･:*:･ﾟ♡  🦆  ♡ﾟ･:*:･｡</div>}
       <div className="auth-kicker"><ShieldCheck size={14} /> SECURE PROJECT WORKSPACE</div>
       <h1>{mode === 'login' ? <>Welcome <span>back.</span></> : <>Create your <span>account.</span></>}</h1>
       <p className="auth-intro">{mode === 'login' ? 'Sign in to your hospital capacity workspace. Available actions depend on your assigned role.' : 'Create a Clinical Viewer account to review aggregate analytics and run personal planning simulations.'}</p>
