@@ -7,7 +7,7 @@ const DEMO_USERS = [
   { role: 'Clinical Viewer', description: 'Read analytics and run personal planning simulations.', email: 'user@icuinsight.com', password: 'User@ICU2026!', accent: 'blue' },
 ];
 
-export default function LoginScreen({ apiFetch, onSuccess }) {
+export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme }) {
   const [mode, setMode] = useState('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -31,6 +31,7 @@ export default function LoginScreen({ apiFetch, onSuccess }) {
   };
 
   return <main className="auth-screen">
+    <button type="button" className="theme-toggle auth-theme-toggle" onClick={onToggleTheme} aria-pressed={theme === 'pink'} title={theme === 'pink' ? 'Switch to classic theme' : 'Switch to pink theme'}>{theme === 'pink' ? '🌙 Classic' : '🎀 Pink theme'}</button>
     <div className="auth-backdrop-grid" />
     <div className="auth-orb auth-orb-one" /><div className="auth-orb auth-orb-two" />
     <section className="auth-card">
