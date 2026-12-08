@@ -221,7 +221,7 @@ class PatientProfile(Base):
     __tablename__ = "patient_profiles"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
     phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     emergency_contact: Mapped[str | None] = mapped_column(String(180), nullable=True)
@@ -245,7 +245,7 @@ class Appointment(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    reference_code: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    reference_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     patient_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     doctor_id: Mapped[int] = mapped_column(ForeignKey("doctors.id", ondelete="RESTRICT"), index=True, nullable=False)
     appointment_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
