@@ -4,13 +4,14 @@ import csv
 import json
 import io
 from pathlib import Path
+from datetime import date
 
 import pandas as pd
 from sqlalchemy import select
 
 from .database import SessionLocal, init_db
 from .models import (AuditLog, BacktestPrediction, DailyObservation, Dataset, ForecastRun,
-                     ModelRegistry, Notification, ReportJob, User, utcnow)
+                     ModelRegistry, Notification, ReportJob, User, PatientProfile, utcnow)
 from .security import hash_password
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -77,6 +78,15 @@ DEMO_ACCOUNTS = [
         "password": "User@ICU2026!",
         "role": "user",
     },
+    {
+        "email": "patient@icuinsight.com",
+        "full_name": "Mariam Adel (Demo Patient)",
+        "password": "Patient@ICU2026!",
+        "role": "patient",
+        "phone": "+20 100 555 0148",
+        "date_of_birth": date(1998, 4, 12),
+        "emergency_contact": "Demo family contact · +20 100 555 0149",
+    },
 ]
 
 
@@ -102,9 +112,55 @@ def ensure_demo_accounts(db) -> list[User]:
         else:
             item.full_name = spec["full_name"]
             item.role = spec["role"]
+        if spec["role"] == "patient":
+            profile = db.scalar(select(PatientProfile).where(PatientProfile.user_id == item.id))
+            if profile is None:
+                db.add(PatientProfile(
+                    user_id=item.id,
+                    phone=spec["phone"],
+                    date_of_birth=spec["date_of_birth"],
+                    emergency_contact=spec["emergency_contact"],
+                ))
         accounts.append(item)
     db.commit()
     return accounts
+
+
+
+def ensure_demo_patient_account() -> None:
+    """Provision the dedicated patient demo account without reseeding ICU data."""
+    db = SessionLocal()
+    try:
+        spec = next(item for item in DEMO_ACCOUNTS if item["role"] == "patient")
+        item = db.scalar(select(User).where(User.email == spec["email"]))
+        if item is None:
+            item = User(
+                email=spec["email"],
+                full_name=spec["full_name"],
+                password_hash=hash_password(spec["password"]),
+                role="patient",
+                is_active=True,
+            )
+            db.add(item)
+            db.flush()
+        else:
+            item.full_name = spec["full_name"]
+            item.role = "patient"
+            item.is_active = True
+
+        profile = db.scalar(select(PatientProfile).where(PatientProfile.user_id == item.id))
+        if profile is None:
+            profile = PatientProfile(user_id=item.id)
+            db.add(profile)
+        profile.phone = spec["phone"]
+        profile.date_of_birth = spec["date_of_birth"]
+        profile.emergency_contact = spec["emergency_contact"]
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
 
 
 def seed_database(force: bool = False) -> None:

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import LoginScreen from './LoginScreen.jsx';
 import WorkspacePage from './WorkspacePage.jsx';
+import { AppointmentsWorkspace, PatientPortal } from './HospitalPortal.jsx';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend,
   Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis
@@ -42,6 +43,7 @@ const navItems = [
   { id: 'insights', label: 'Smart recommendations', icon: Lightbulb },
   { id: 'evaluation', label: 'Model evaluation', icon: BarChart3 },
   { id: 'project', label: 'Model & methodology', icon: FileText },
+  { id: 'appointments', label: 'Patient appointments', icon: CalendarDays, roles: ['super_admin', 'reception'] },
   { id: 'workspace', label: 'Data & operations', icon: Database, roles: ['super_admin', 'staff'] },
 ];
 
@@ -55,6 +57,11 @@ const ROLE_PRESENTATION = {
     label: 'ICU Operations Manager',
     shortLabel: 'ICU OPERATIONS',
     summary: 'Reviews capacity trends, runs forecasts, imports approved datasets and prepares reports.',
+  },
+  reception: {
+    label: 'Reception Staff',
+    shortLabel: 'RECEPTION',
+    summary: 'Reviews patient bookings and manages appointment status.',
   },
   user: {
     label: 'Clinical Viewer',
@@ -182,8 +189,13 @@ function App() {
       return body.user;
     }).then(async user => {
       if (!active) return;
-      if (user) { setAuthUser(user); await loadData(); }
-      else setLoading(false);
+      if (user) {
+        setAuthUser(user);
+        if (user.role !== 'patient' && user.role !== 'reception') await loadData();
+        else setLoading(false);
+      } else {
+        setLoading(false);
+      }
     }).catch(() => setLoading(false)).finally(() => { if (active) setAuthChecking(false); });
     return () => { active = false; };
   }, []);
@@ -220,13 +232,30 @@ function App() {
     }
   };
 
-  const visibleNavItems = navItems.filter((item) => !item.roles || item.roles.includes(authUser?.role));
+  const visibleNavItems = navItems.filter((item) => {
+    if (authUser?.role === 'reception') return item.id === 'appointments';
+    if (item.id === 'appointments') return authUser?.role === 'super_admin';
+    if (item.id === 'workspace') return ['super_admin', 'staff'].includes(authUser?.role);
+    return ['super_admin', 'staff', 'user'].includes(authUser?.role);
+  });
   const roleInfo = ROLE_PRESENTATION[authUser?.role] || ROLE_PRESENTATION.user;
   const goTo = (id) => { if (!visibleNavItems.some((item) => item.id === id)) return; setPage(id); setSidebarOpen(false); };
-  const signOut = async () => { try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }); } finally { setAuthUser(null); setData(null); setHistory([]); setLoading(false); setPage('dashboard'); } };
+  const signOut = async () => {
+    try { await apiFetch('/api/v1/auth/logout', { method: 'POST' }); }
+    finally { setAuthUser(null); setData(null); setHistory([]); setLoading(false); setPage('dashboard'); }
+  };
 
   if (authChecking) { return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">Checking secure session…</div></div>; }
-  if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); loadData(); }} theme={theme} onToggleTheme={toggleTheme} />; }
+  if (!authUser) { return <LoginScreen apiFetch={apiFetch} onSuccess={user => { setAuthUser(user); if (user.role !== 'patient' && user.role !== 'reception') loadData(); }} theme={theme} onToggleTheme={toggleTheme} />; }
+  if (authUser.role === 'patient') {
+    return <PatientPortal patient={authUser} apiFetch={apiFetch} onSignOut={signOut} theme={theme} onSetTheme={setTheme} />;
+  }
+  if (authUser.role === 'reception') {
+    return <div className="hospital-patient-shell"><main className="hospital-patient-main">
+      <header className="hospital-patient-header"><div><div className="hospital-eyebrow">CAREPOINT+ · RECEPTION</div><h1>Reception workspace</h1><p>Manage patient bookings and the daily clinic schedule.</p></div><div className="hospital-header-actions"><button className="hospital-theme-toggle" onClick={toggleTheme}>{theme === 'pink' ? '🌙 Classic theme' : '🎀 Pink theme'}</button><button className="hospital-mobile-signout" onClick={signOut} title="Sign out"><LogOut size={17} /></button></div></header>
+      <AppointmentsWorkspace apiFetch={apiFetch} />
+    </main></div>;
+  }
   if (loading) {
     return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">ICU Capacity Intelligence</div><div className="loading-sub">Loading the Texas historical series and trained model…</div><div className="loading-track"><span /></div></div>;
   }
@@ -238,7 +267,7 @@ function App() {
   const overview = data.overview;
   const metrics = data.metrics;
   const latestDataPoint = data.history[data.history.length - 1];
-  const menuIcon = page === 'dashboard' ? LayoutDashboard : page === 'forecast' ? Sparkles : page === 'alerts' ? ShieldAlert : page === 'scenarios' ? SlidersHorizontal : page === 'insights' ? Lightbulb : page === 'evaluation' ? BarChart3 : page === 'workspace' ? Database : FileText;
+  const menuIcon = page === 'dashboard' ? LayoutDashboard : page === 'forecast' ? Sparkles : page === 'alerts' ? ShieldAlert : page === 'scenarios' ? SlidersHorizontal : page === 'insights' ? Lightbulb : page === 'evaluation' ? BarChart3 : page === 'appointments' ? CalendarDays : page === 'workspace' ? Database : FileText;
   const PageIcon = menuIcon;
 
   return (
@@ -296,6 +325,7 @@ function App() {
           {page === 'insights' && <InsightsPage apiFetch={apiFetch} />}
           {page === 'evaluation' && <EvaluationPage data={data} metrics={metrics} />}
           {page === 'project' && <ProjectPage data={data} />}
+          {page === 'appointments' && visibleNavItems.some((item) => item.id === 'appointments') && <AppointmentsWorkspace apiFetch={apiFetch} />}
           {page === 'workspace' && visibleNavItems.some((item) => item.id === 'workspace') && <WorkspacePage apiFetch={apiFetch} apiBase={API} user={authUser} />}
           <footer className="page-footer"><span>ICU CAPACITY INTELLIGENCE <b>•</b> ACADEMIC ML PROJECT</span><span>Historical HHS state-level series · Texas (TX)</span></footer>
         </div>
