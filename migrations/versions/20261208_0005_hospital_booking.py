@@ -78,8 +78,6 @@ def upgrade() -> None:
     index_specs = [
         ("ix_doctors_name", "doctors", ["name"], False, None),
         ("ix_doctors_department", "doctors", ["department"], False, None),
-        ("ix_patient_profiles_user_id", "patient_profiles", ["user_id"], True, None),
-        ("ix_appointments_reference_code", "appointments", ["reference_code"], True, None),
         ("ix_appointments_patient_id", "appointments", ["patient_id"], False, None),
         ("ix_appointments_doctor_id", "appointments", ["doctor_id"], False, None),
         ("ix_appointments_appointment_date", "appointments", ["appointment_date"], False, None),
@@ -141,7 +139,6 @@ def downgrade() -> None:
             "ix_appointments_appointment_date",
             "ix_appointments_doctor_id",
             "ix_appointments_patient_id",
-            "ix_appointments_reference_code",
         ):
             indexes = {item["name"] for item in sa.inspect(bind).get_indexes("appointments")}
             if name in indexes:
@@ -149,8 +146,6 @@ def downgrade() -> None:
         op.drop_table("appointments")
     if "patient_profiles" in tables:
         indexes = {item["name"] for item in sa.inspect(bind).get_indexes("patient_profiles")}
-        if "ix_patient_profiles_user_id" in indexes:
-            op.drop_index("ix_patient_profiles_user_id", table_name="patient_profiles")
         op.drop_table("patient_profiles")
     if "doctors" in tables:
         indexes = {item["name"] for item in sa.inspect(bind).get_indexes("doctors")}
