@@ -1690,3 +1690,21 @@ h1, h2, h3, p { margin-top: 0; }
   .hospital-ops-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hospital-ops-stats > div { padding: 10px; }
 }
+
+.patient-entry-card { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-top: 16px; padding: 13px; border: 1px solid rgba(73,214,207,.22); border-radius: 11px; background: linear-gradient(120deg, rgba(36,132,132,.12), rgba(30,75,104,.13)); }
+.patient-entry-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: #64ded3; background: rgba(73,214,207,.12); }
+.patient-entry-copy b, .patient-entry-copy span { display: block; }
+.patient-entry-copy b { color: #e8f5fb; font-size: 10px; }
+.patient-entry-copy span { margin-top: 4px; color: #8fa5b9; font-size: 8px; line-height: 1.5; }
+.patient-entry-card > button { display: inline-flex; align-items: center; gap: 6px; padding: 9px 11px; border: 0; border-radius: 7px; color: #062a31; background: linear-gradient(100deg, #71e0d6, #a5e5d6); font-size: 9px; font-weight: 800; white-space: nowrap; }
+.patient-entry-card > small { grid-column: 2 / -1; color: #6c8799; font-size: 7px; }
+:root[data-theme="pink"] .patient-entry-card { border-color: rgba(216,108,165,.25); background: linear-gradient(120deg, rgba(255,230,244,.15), rgba(255,243,249,.06)); }
+:root[data-theme="pink"] .patient-entry-icon { color: #f09bc5; background: rgba(216,108,165,.16); }
+:root[data-theme="pink"] .patient-entry-copy b { color: #fcebf5; }
+:root[data-theme="pink"] .patient-entry-copy span { color: #cba8bd; }
+:root[data-theme="pink"] .patient-entry-card > button { color: #5f274a; background: linear-gradient(100deg, #f4b4d4, #f7d0e3); }
+@media (max-width: 560px) {
+  .patient-entry-card { grid-template-columns: 35px minmax(0, 1fr); }
+  .patient-entry-card > button { grid-column: 2; justify-self: start; }
+  .patient-entry-card > small { grid-column: 2; }
+}
