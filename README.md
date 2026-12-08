@@ -389,3 +389,17 @@ New API routes:
 Migration: `migrations/versions/20261206_0004_occupancy_alerts.py`. Apply it to an existing cloud database with `alembic upgrade head` before deploying this feature branch.
 
 **Important scope limitation:** the selected model produces one +7-day forecast point. It does not produce daily forecasts for the next three days, so the alert message names the +7-day target date and never claims a 3-day warning. The application uses retrospective Texas state-level data and is not connected to a live ICU census. Thresholds, scenario outputs and recommendations are operational planning aids only; they are not validated clinical alerts, medical standards, or automatic care / staffing decisions.
+
+
+## Patient booking demo account (Preview only)
+
+A patient demo account is provisioned on the dedicated Preview deployment when
+`ENABLE_PATIENT_DEMO_ACCOUNT=true` is set for the
+`feature/hospital-booking-system-preview` branch:
+
+- Email: `patient@icuinsight.com`
+- Password: `Patient@ICU2026!`
+- Role: `patient`
+
+The startup provisioning creates or updates only this account and its patient
+profile. It does not reseed or overwrite the ICU analytics dataset.
