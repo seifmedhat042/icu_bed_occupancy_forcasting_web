@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, func
 
 from backend.main import app
+from backend.seed_database import ensure_demo_reception_account
 from backend.database import SessionLocal
 from backend.models import User, Dataset, DailyObservation, ForecastRun, Notification, ReportJob
 
@@ -717,3 +718,14 @@ def test_53_reception_demo_account_can_sign_in_and_only_open_reception_workspace
     assert client.get("/api/v1/dashboard").status_code == 403
     assert client.get("/api/v1/observations").status_code == 403
     assert client.get("/api/v1/admin/users").status_code == 403
+
+
+def test_54_reception_demo_provisioning_is_idempotent(client):
+    ensure_demo_reception_account()
+    ensure_demo_reception_account()
+    with SessionLocal() as db:
+        matches = db.query(User).filter(User.email == "reception@icuinsight.com").all()
+        assert len(matches) == 1
+        assert matches[0].role == "reception"
+        assert matches[0].is_active is True
+        assert matches[0].login_enabled is True
