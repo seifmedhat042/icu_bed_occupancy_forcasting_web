@@ -8,6 +8,7 @@ from datetime import date
 
 import pandas as pd
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from .database import SessionLocal, init_db
 from .models import (AuditLog, BacktestPrediction, DailyObservation, Dataset, ForecastRun,
@@ -190,7 +191,21 @@ def ensure_demo_reception_account() -> None:
             item.role = "reception"
             item.is_active = True
             item.login_enabled = True
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # Two serverless cold starts can race to create the same demo account.
+            # The unique email index chooses one winner; the other worker re-reads
+            # that row and applies the same safe metadata updates.
+            db.rollback()
+            item = db.scalar(select(User).where(User.email == spec["email"]))
+            if item is None:
+                raise
+            item.full_name = spec["full_name"]
+            item.role = "reception"
+            item.is_active = True
+            item.login_enabled = True
+            db.commit()
     except Exception:
         db.rollback()
         raise
