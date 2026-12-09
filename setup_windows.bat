@@ -2,6 +2,10 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
+rem Always use the laptop-local SQLite database for Windows setup.
+set "DATABASE_URL=sqlite:///backend/data/icu_capacity_demo.db"
+set "COOKIE_SECURE=false"
+
 echo ============================================================
 echo ICU CAPACITY INTELLIGENCE - FIRST TIME SETUP
 echo ============================================================
