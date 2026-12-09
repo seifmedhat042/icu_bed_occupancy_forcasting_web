@@ -48,9 +48,13 @@ async def lifespan(app: FastAPI):
     if should_seed:
         from .seed_database import seed_database
         seed_database()
-    elif os.getenv("ENABLE_PATIENT_DEMO_ACCOUNT", "false").lower() == "true":
-        from .seed_database import ensure_demo_patient_account
-        ensure_demo_patient_account()
+    else:
+        if os.getenv("ENABLE_PATIENT_DEMO_ACCOUNT", "false").lower() == "true":
+            from .seed_database import ensure_demo_patient_account
+            ensure_demo_patient_account()
+        if os.getenv("ENABLE_RECEPTION_DEMO_ACCOUNT", "false").lower() == "true":
+            from .seed_database import ensure_demo_reception_account
+            ensure_demo_reception_account()
     yield
 
 

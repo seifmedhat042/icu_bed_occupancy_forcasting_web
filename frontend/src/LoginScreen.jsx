@@ -6,6 +6,7 @@ const DEMO_USERS = [
   { role: 'ICU Operations Manager', description: 'Forecasts, dataset imports and operational reports.', email: 'staff@icuinsight.com', password: 'Staff@ICU2026!', accent: 'cyan' },
   { role: 'Clinical Viewer', description: 'Read analytics and run personal planning simulations.', email: 'user@icuinsight.com', password: 'User@ICU2026!', accent: 'blue' },
   { role: 'Patient Demo Account', description: 'Book visits, view appointments and update a patient profile.', email: 'patient@icuinsight.com', password: 'Patient@ICU2026!', accent: 'pink' },
+  { role: 'Reception Demo Account', description: 'Register patients, book in-person visits and manage the clinic schedule.', email: 'reception@icuinsight.com', password: 'Reception@ICU2026!', accent: 'green' },
 ];
 
 export default function LoginScreen({ apiFetch, onSuccess, theme, onToggleTheme }) {

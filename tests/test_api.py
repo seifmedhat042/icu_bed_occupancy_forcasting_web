@@ -154,7 +154,7 @@ def test_19_super_admin_can_list_seeded_roles(client):
     sign_in(client, "admin")
     response = client.get("/api/v1/admin/users")
     assert response.status_code == 200
-    assert {x["role"] for x in response.json()["items"]} == {"super_admin", "staff", "user", "patient"}
+    assert {x["role"] for x in response.json()["items"]} == {"super_admin", "staff", "user", "patient", "reception"}
 
 
 def test_20_super_admin_can_create_user(client):
@@ -703,3 +703,17 @@ def test_52_reception_can_book_existing_and_new_patients_in_person(client):
     assert duplicate.status_code == 409
     with SessionLocal() as db:
         assert db.scalar(select(User.id).where(User.full_name == "Must Not Be Created")) is None
+
+
+def test_53_reception_demo_account_can_sign_in_and_only_open_reception_workspace(client):
+    response = client.post("/api/v1/auth/login", json={
+        "email": "reception@icuinsight.com",
+        "password": "Reception@ICU2026!",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["role"] == "reception"
+    assert client.get("/api/v1/appointments").status_code == 200
+    assert client.get("/api/v1/hospital/catalog").status_code == 200
+    assert client.get("/api/v1/dashboard").status_code == 403
+    assert client.get("/api/v1/observations").status_code == 403
+    assert client.get("/api/v1/admin/users").status_code == 403

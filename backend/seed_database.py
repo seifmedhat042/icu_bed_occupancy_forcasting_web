@@ -87,6 +87,12 @@ DEMO_ACCOUNTS = [
         "date_of_birth": date(1998, 4, 12),
         "emergency_contact": "Demo family contact · +20 100 555 0149",
     },
+    {
+        "email": "reception@icuinsight.com",
+        "full_name": "Reception Demo Staff",
+        "password": "Reception@ICU2026!",
+        "role": "reception",
+    },
 ]
 
 
@@ -155,6 +161,35 @@ def ensure_demo_patient_account() -> None:
         profile.phone = spec["phone"]
         profile.date_of_birth = spec["date_of_birth"]
         profile.emergency_contact = spec["emergency_contact"]
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def ensure_demo_reception_account() -> None:
+    """Provision the reception demo login without reseeding hospital or ICU data."""
+    db = SessionLocal()
+    try:
+        spec = next(item for item in DEMO_ACCOUNTS if item["role"] == "reception")
+        item = db.scalar(select(User).where(User.email == spec["email"]))
+        if item is None:
+            item = User(
+                email=spec["email"],
+                full_name=spec["full_name"],
+                password_hash=hash_password(spec["password"]),
+                role="reception",
+                is_active=True,
+                login_enabled=True,
+            )
+            db.add(item)
+        else:
+            item.full_name = spec["full_name"]
+            item.role = "reception"
+            item.is_active = True
+            item.login_enabled = True
         db.commit()
     except Exception:
         db.rollback()
