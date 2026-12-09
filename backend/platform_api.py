@@ -81,6 +81,21 @@ class AppointmentCreateBody(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class ReceptionAppointmentCreateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patient_id: int | None = Field(default=None, gt=0)
+    patient_full_name: str | None = Field(default=None, min_length=2, max_length=160)
+    patient_phone: str | None = Field(default=None, min_length=7, max_length=40)
+    patient_email: EmailStr | None = None
+    patient_date_of_birth: date | None = None
+    patient_emergency_contact: str | None = Field(default=None, max_length=180)
+    doctor_id: int = Field(gt=0)
+    appointment_date: date
+    appointment_time: str = Field(pattern=r"^(0[1-9]|1[0-2]):(00|30) (AM|PM)$")
+    appointment_type: str = Field(default="In-person consultation", pattern="^(In-person consultation|Follow-up visit|Diagnostic consultation)$")
+    reason: str = Field(default="", max_length=500)
+
+
 class AppointmentUpdateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     appointment_date: date | None = None
@@ -324,7 +339,7 @@ def _forecast_from_db(db: Session, origin: date, model, model_meta: dict[str, An
 @API.post("/auth/login")
 def login(payload: LoginBody, response: Response, request: Request, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower()))
-    if not user or not verify_password(payload.password, user.password_hash) or not user.is_active:
+    if not user or not verify_password(payload.password, user.password_hash) or not user.is_active or not user.login_enabled:
         _audit(db, user.id if user else None, "login_failed", "user", str(user.id) if user else None, ip=request.client.host if request.client else None)
         db.commit()
         raise HTTPException(status_code=401, detail="Incorrect email or password.")
@@ -1407,7 +1422,7 @@ def _appointment_payload(item: Appointment, db: Session) -> dict[str, Any]:
         "reference_code": item.reference_code,
         "patient_id": item.patient_id,
         "patient_name": patient.full_name if patient else "Deleted patient",
-        "patient_email": patient.email if patient else "",
+        "patient_email": (patient.email if patient and not patient.email.endswith("@patients.carepoint.invalid") else ""),
         "patient_phone": (profile.phone or "") if profile else "",
         "department": doctor.department,
         "doctor": doctor.name,
@@ -1417,6 +1432,8 @@ def _appointment_payload(item: Appointment, db: Session) -> dict[str, Any]:
         "appointment_time": item.appointment_time,
         "reason": item.reason,
         "status": item.status,
+        "booking_source": item.booking_source or "online",
+        "created_by_name": item.created_by.full_name if item.created_by else "",
         "created_at": item.created_at.isoformat(),
         "updated_at": item.updated_at.isoformat() if item.updated_at else None,
     }
@@ -1585,6 +1602,127 @@ def update_patient_appointment(appointment_id: int, payload: AppointmentUpdateBo
                {"reference_code": item.reference_code, "appointment_date": next_date.isoformat(),
                 "appointment_time": next_time}, request.client.host if request.client else None)
     try:
+        db.commit()
+        db.refresh(item)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That appointment slot has just been booked. Please choose another time.")
+    return _appointment_payload(item, db)
+
+
+@API.get("/reception/patients")
+def search_reception_patients(
+    query: str = Query(..., min_length=2, max_length=120),
+    user: User = Depends(require_roles("super_admin", "reception")),
+    db: Session = Depends(get_db),
+):
+    """Find existing patient profiles by name, phone number or account email."""
+    search = f"%{query.strip()}%"
+    rows = db.execute(
+        select(User, PatientProfile)
+        .outerjoin(PatientProfile, PatientProfile.user_id == User.id)
+        .where(
+            User.role == "patient",
+            or_(
+                User.full_name.ilike(search),
+                User.email.ilike(search),
+                PatientProfile.phone.ilike(search),
+            ),
+        )
+        .order_by(User.full_name.asc())
+        .limit(20)
+    ).all()
+    items = []
+    for patient, profile in rows:
+        items.append({
+            "id": patient.id,
+            "full_name": patient.full_name,
+            "email": patient.email if not patient.email.endswith("@patients.carepoint.invalid") else "",
+            "phone": profile.phone or "" if profile else "",
+            "date_of_birth": profile.date_of_birth.isoformat() if profile and profile.date_of_birth else "",
+            "emergency_contact": profile.emergency_contact or "" if profile else "",
+        })
+    return {"items": items, "total": len(items)}
+
+
+@API.post("/reception/appointments", status_code=201)
+def create_reception_appointment(
+    payload: ReceptionAppointmentCreateBody,
+    request: Request,
+    user: User = Depends(require_roles("super_admin", "reception")),
+    db: Session = Depends(get_db),
+):
+    """Book a confirmed appointment at the front desk for an existing or new patient."""
+    _clinic_date_is_valid(payload.appointment_date)
+    doctor = db.get(Doctor, payload.doctor_id)
+    if not doctor or not doctor.is_active:
+        raise HTTPException(status_code=404, detail="Doctor is not available.")
+    if payload.appointment_time not in HOSPITAL_TIME_SLOTS:
+        raise HTTPException(status_code=422, detail="Choose one of the listed appointment times.")
+    if payload.appointment_time not in _available_slots(db, doctor.id, payload.appointment_date):
+        raise HTTPException(status_code=409, detail="That appointment slot has just been booked. Please choose another time.")
+
+    patient = None
+    profile = None
+    is_new_patient = payload.patient_id is None
+    if is_new_patient:
+        full_name = (payload.patient_full_name or "").strip()
+        phone = (payload.patient_phone or "").strip()
+        if len(full_name) < 2 or len(phone) < 7:
+            raise HTTPException(status_code=422, detail="Enter the new patient's full name and phone number.")
+        patient_email = str(payload.patient_email).lower() if payload.patient_email else (
+            f"walkin+{secrets.token_hex(12)}@patients.carepoint.invalid"
+        )
+        if db.scalar(select(User.id).where(func.lower(User.email) == patient_email)):
+            raise HTTPException(status_code=409, detail="This email already belongs to an account. Search for the patient and select the existing record.")
+        patient = User(
+            email=patient_email,
+            full_name=full_name,
+            password_hash=hash_password(secrets.token_urlsafe(48)),
+            role="patient",
+            is_active=True,
+            login_enabled=False,
+        )
+        db.add(patient)
+        db.flush()
+        profile = PatientProfile(
+            user_id=patient.id,
+            phone=phone,
+            date_of_birth=payload.patient_date_of_birth,
+            emergency_contact=(payload.patient_emergency_contact or "").strip() or None,
+        )
+        db.add(profile)
+        db.flush()
+        _audit(db, user.id, "patient_created_at_reception", "patient", str(patient.id),
+               {"created_for_in_person_booking": True}, request.client.host if request.client else None)
+    else:
+        patient = db.get(User, payload.patient_id)
+        if patient is None or patient.role != "patient":
+            raise HTTPException(status_code=404, detail="Patient record not found.")
+        profile = _patient_profile_for(db, patient)
+        if payload.patient_phone and not profile.phone:
+            profile.phone = payload.patient_phone.strip()
+
+    item = Appointment(
+        reference_code=f"CP-{date.today():%y%m%d}-{secrets.token_hex(3).upper()}",
+        patient_id=patient.id,
+        doctor_id=doctor.id,
+        appointment_date=payload.appointment_date,
+        appointment_time=payload.appointment_time,
+        appointment_type=payload.appointment_type,
+        reason=payload.reason.strip(),
+        status="Confirmed",
+        booking_source="in_person",
+        created_by_user_id=user.id,
+    )
+    db.add(item)
+    try:
+        db.flush()
+        _audit(db, user.id, "appointment_booked_in_person", "appointment", str(item.id),
+               {"reference_code": item.reference_code, "patient_id": patient.id,
+                "doctor_id": doctor.id, "appointment_date": item.appointment_date.isoformat(),
+                "appointment_time": item.appointment_time, "booking_source": "in_person"},
+               request.client.host if request.client else None)
         db.commit()
         db.refresh(item)
     except IntegrityError:

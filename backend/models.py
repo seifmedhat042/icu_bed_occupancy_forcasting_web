@@ -18,6 +18,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(512))
     role: Mapped[str] = mapped_column(String(32), index=True, default="user")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    login_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -25,7 +26,7 @@ class User(Base):
     notifications: Mapped[list["Notification"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     report_jobs: Mapped[list["ReportJob"]] = relationship(back_populates="user")
     patient_profile: Mapped["PatientProfile | None"] = relationship(back_populates="user", cascade="all, delete-orphan", uselist=False)
-    appointments: Mapped[list["Appointment"]] = relationship(back_populates="patient", cascade="all, delete-orphan")
+    appointments: Mapped[list["Appointment"]] = relationship(back_populates="patient", cascade="all, delete-orphan", foreign_keys="Appointment.patient_id")
 
 
 class RefreshToken(Base):
@@ -248,6 +249,8 @@ class Appointment(Base):
     reference_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
     patient_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     doctor_id: Mapped[int] = mapped_column(ForeignKey("doctors.id", ondelete="RESTRICT"), index=True, nullable=False)
+    booking_source: Mapped[str] = mapped_column(String(20), nullable=False, default="online", server_default="online", index=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     appointment_date: Mapped[date] = mapped_column(Date, index=True, nullable=False)
     appointment_time: Mapped[str] = mapped_column(String(8), nullable=False)
     appointment_type: Mapped[str] = mapped_column(String(80), nullable=False, default="In-person consultation")
@@ -255,5 +258,6 @@ class Appointment(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="Pending", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
-    patient: Mapped[User] = relationship(back_populates="appointments")
+    patient: Mapped[User] = relationship(back_populates="appointments", foreign_keys=[patient_id])
     doctor: Mapped[Doctor] = relationship(back_populates="appointments")
+    created_by: Mapped[User | None] = relationship(foreign_keys=[created_by_user_id])

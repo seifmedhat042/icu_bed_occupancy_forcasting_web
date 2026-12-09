@@ -377,13 +377,196 @@ export function PatientPortal({ patient: initialPatient, apiFetch, onSignOut, th
   </div>;
 }
 
+
+function ReceptionBookingDialog({ apiFetch, onClose, onCreated }) {
+  const [catalog, setCatalog] = useState({ departments: [], time_slots: [] });
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [mode, setMode] = useState('existing');
+  const [patientSearch, setPatientSearch] = useState('');
+  const [patientResults, setPatientResults] = useState([]);
+  const [selectedPatient, setSelectedPatient] = useState(null);
+  const [newPatient, setNewPatient] = useState({
+    full_name: '', phone: '', email: '', date_of_birth: '', emergency_contact: '',
+  });
+  const [booking, setBooking] = useState({
+    department: '', doctor_id: '', appointment_date: todayISO(),
+    appointment_time: '', appointment_type: 'In-person consultation', reason: '',
+  });
+  const [availableSlots, setAvailableSlots] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiFetch('/api/v1/hospital/catalog')
+      .then(async response => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.detail || 'Could not load doctors and departments.');
+        if (active) {
+          setCatalog(body);
+          setBooking(current => ({ ...current, department: body.departments?.[0]?.name || '' }));
+        }
+      })
+      .catch(err => { if (active) setError(err.message || 'Could not load the hospital catalog.'); })
+      .finally(() => { if (active) setCatalogLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!booking.doctor_id || !booking.appointment_date) {
+      setAvailableSlots([]);
+      return () => { active = false; };
+    }
+    setLoadingSlots(true);
+    setAvailableSlots([]);
+    apiFetch('/api/v1/hospital/availability?doctor_id=' + encodeURIComponent(booking.doctor_id)
+      + '&appointment_date=' + encodeURIComponent(booking.appointment_date))
+      .then(async response => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.detail || 'Could not load available times.');
+        if (active) setAvailableSlots(body.available_slots || []);
+      })
+      .catch(err => { if (active) setError(err.message || 'Could not load available times.'); })
+      .finally(() => { if (active) setLoadingSlots(false); });
+    return () => { active = false; };
+  }, [booking.doctor_id, booking.appointment_date]);
+
+  const department = catalog.departments.find(item => item.name === booking.department);
+  const doctors = department?.doctors || [];
+
+  const searchPatients = async event => {
+    event.preventDefault();
+    const term = patientSearch.trim();
+    if (term.length < 2) {
+      setError('Enter at least two characters to search for a patient.');
+      return;
+    }
+    setSearching(true);
+    setError('');
+    setSelectedPatient(null);
+    try {
+      const response = await apiFetch('/api/v1/reception/patients?query=' + encodeURIComponent(term));
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Could not search patient records.');
+      setPatientResults(body.items || []);
+    } catch (err) {
+      setError(err.message || 'Could not search patient records.');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const updateNewPatient = (key, value) => {
+    setNewPatient(current => ({ ...current, [key]: value }));
+  };
+  const updateBooking = (key, value) => {
+    setError('');
+    setBooking(current => ({ ...current, [key]: value }));
+  };
+
+  const submit = async event => {
+    event.preventDefault();
+    setError('');
+    if (mode === 'existing' && !selectedPatient) {
+      setError('Search and select an existing patient, or switch to New patient.');
+      return;
+    }
+    if (!booking.doctor_id || !booking.appointment_time) {
+      setError('Choose a doctor, date and available appointment time.');
+      return;
+    }
+    setBusy(true);
+    const details = {
+      doctor_id: Number(booking.doctor_id),
+      appointment_date: booking.appointment_date,
+      appointment_time: booking.appointment_time,
+      appointment_type: booking.appointment_type,
+      reason: booking.reason.trim(),
+    };
+    if (mode === 'existing') {
+      details.patient_id = selectedPatient.id;
+      details.patient_phone = selectedPatient.phone || null;
+    } else {
+      details.patient_full_name = newPatient.full_name.trim();
+      details.patient_phone = newPatient.phone.trim();
+      details.patient_email = newPatient.email.trim() || null;
+      details.patient_date_of_birth = newPatient.date_of_birth || null;
+      details.patient_emergency_contact = newPatient.emergency_contact.trim() || null;
+    }
+    try {
+      const response = await apiFetch('/api/v1/reception/appointments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(details),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Could not create the appointment.');
+      onCreated(body);
+    } catch (err) {
+      setError(err.message || 'Could not create the appointment.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <div className="reception-booking-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+    <section className="reception-booking-dialog" role="dialog" aria-modal="true" aria-labelledby="reception-booking-title">
+      <div className="reception-booking-header">
+        <div><span className="hospital-eyebrow">FRONT DESK · IN-PERSON</span><h2 id="reception-booking-title">Create an appointment</h2><p>Book a visit for a patient who is at the hospital.</p></div>
+        <button className="hospital-icon-button" type="button" onClick={onClose} disabled={busy} aria-label="Close booking form"><X size={18} /></button>
+      </div>
+      <form onSubmit={submit}>
+        <div className="reception-booking-section">
+          <div className="reception-booking-section-title"><span>01</span><div><b>Patient details</b><small>Find an existing patient or create a new profile.</small></div></div>
+          <div className="reception-booking-tabs">
+            <button type="button" className={mode === 'existing' ? 'active' : ''} onClick={() => { setMode('existing'); setError(''); }}>Existing patient</button>
+            <button type="button" className={mode === 'new' ? 'active' : ''} onClick={() => { setMode('new'); setSelectedPatient(null); setError(''); }}>New patient</button>
+          </div>
+          {mode === 'existing' ? <div className="reception-patient-lookup">
+            <div className="reception-inline-search"><label className="reception-field"><span>Patient name, phone or email</span><input value={patientSearch} onChange={event => setPatientSearch(event.target.value)} placeholder="e.g. Mariam or +20 100..." /></label><button type="button" className="hospital-primary-button" onClick={searchPatients} disabled={searching}><Search size={15} /> {searching ? 'Searching…' : 'Search'}</button></div>
+            {selectedPatient && <div className="reception-selected-patient"><span className="hospital-avatar">{initials(selectedPatient.full_name)}</span><div><b>{selectedPatient.full_name}</b><small>{selectedPatient.phone || 'No phone saved'}{selectedPatient.email ? ' · ' + selectedPatient.email : ''}</small></div><button type="button" onClick={() => setSelectedPatient(null)} aria-label="Remove selected patient"><X size={15} /></button></div>}
+            {!selectedPatient && patientResults.length > 0 && <div className="reception-patient-results">{patientResults.map(item => <button key={item.id} type="button" onClick={() => { setSelectedPatient(item); setPatientResults([]); setError(''); }}><span className="hospital-avatar">{initials(item.full_name)}</span><span><b>{item.full_name}</b><small>{item.phone || 'No phone'}{item.email ? ' · ' + item.email : ''}</small></span><ArrowRight size={15} /></button>)}</div>}
+            {!selectedPatient && patientSearch.trim().length >= 2 && !searching && patientResults.length === 0 && <p className="reception-helper">No patients in the current results. Search again or switch to New patient.</p>}
+          </div> : <div className="reception-form-grid">
+            <label className="reception-field"><span>Full name *</span><input required minLength="2" maxLength="160" value={newPatient.full_name} onChange={event => updateNewPatient('full_name', event.target.value)} placeholder="Patient's full name" /></label>
+            <label className="reception-field"><span>Phone number *</span><input required minLength="7" type="tel" value={newPatient.phone} onChange={event => updateNewPatient('phone', event.target.value)} placeholder="+20 1X XXX XXXX" /></label>
+            <label className="reception-field"><span>Email address (optional)</span><input type="email" value={newPatient.email} onChange={event => updateNewPatient('email', event.target.value)} placeholder="patient@example.com" /></label>
+            <label className="reception-field"><span>Date of birth (optional)</span><input type="date" max={todayISO()} value={newPatient.date_of_birth} onChange={event => updateNewPatient('date_of_birth', event.target.value)} /></label>
+            <label className="reception-field reception-full-width"><span>Emergency contact (optional)</span><input value={newPatient.emergency_contact} onChange={event => updateNewPatient('emergency_contact', event.target.value)} placeholder="Contact name and phone number" /></label>
+            <div className="reception-no-login-note"><ShieldCheck size={16} /><span>This creates a hospital patient record only. No patient portal login is enabled or sent.</span></div>
+          </div>}
+        </div>
+        <div className="reception-booking-section">
+          <div className="reception-booking-section-title"><span>02</span><div><b>Appointment details</b><small>Choose the specialist and an available time.</small></div></div>
+          {catalogLoading ? <div className="reception-catalog-loading"><Activity size={17} /> Loading departments and doctors…</div> : <div className="reception-form-grid">
+            <label className="reception-field"><span>Department *</span><select required value={booking.department} onChange={event => setBooking(current => ({ ...current, department: event.target.value, doctor_id: '', appointment_time: '' }))}><option value="">Choose a department</option>{catalog.departments.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
+            <label className="reception-field"><span>Doctor *</span><select required value={booking.doctor_id} onChange={event => updateBooking('doctor_id', event.target.value)}><option value="">Choose a doctor</option>{doctors.map(item => <option key={item.id} value={item.id}>{item.name} · {item.specialty}</option>)}</select></label>
+            <label className="reception-field"><span>Appointment date *</span><input required type="date" min={todayISO()} max={futureDate(90)} value={booking.appointment_date} onChange={event => updateBooking('appointment_date', event.target.value)} /></label>
+            <label className="reception-field"><span>Available time *</span><select required value={booking.appointment_time} onChange={event => updateBooking('appointment_time', event.target.value)} disabled={!booking.doctor_id || !booking.appointment_date || loadingSlots}><option value="">{loadingSlots ? 'Checking availability…' : 'Choose an available time'}</option>{availableSlots.map(slot => <option key={slot} value={slot}>{slot}</option>)}</select></label>
+            <label className="reception-field"><span>Visit type</span><select value={booking.appointment_type} onChange={event => updateBooking('appointment_type', event.target.value)}><option>In-person consultation</option><option>Follow-up visit</option><option>Diagnostic consultation</option></select></label>
+            <label className="reception-field reception-full-width"><span>Reason for visit (optional)</span><textarea rows="2" maxLength="500" value={booking.reason} onChange={event => updateBooking('reason', event.target.value)} placeholder="Brief reason for the appointment" /></label>
+            {booking.doctor_id && booking.appointment_date && !loadingSlots && <div className="reception-availability-note"><Clock3 size={15} /> {availableSlots.length ? availableSlots.length + ' appointment times available' : 'No appointment times available for this date. Try another day.'}</div>}
+          </div>}
+        </div>
+        {error && <div className="hospital-form-error" role="alert">{error}</div>}
+        <div className="reception-booking-footer"><span><CheckCircle2 size={15} /> In-person appointments are confirmed immediately.</span><div><button type="button" className="hospital-secondary-button" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="hospital-primary-button" disabled={busy || catalogLoading}><CalendarCheck size={16} /> {busy ? 'Saving booking…' : 'Confirm appointment'}</button></div></div>
+      </form>
+    </section>
+  </div>;
+}
+
 export function AppointmentsWorkspace({ apiFetch }) {
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [appointments, setAppointments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
   const [busyId, setBusyId] = useState(null);
+  const [bookingOpen, setBookingOpen] = useState(false);
   const filters = ['All', 'Pending', 'Confirmed', 'Completed', 'Cancelled'];
 
   const loadAppointments = async () => {
@@ -404,11 +587,12 @@ export function AppointmentsWorkspace({ apiFetch }) {
 
   const count = status => appointments.filter(item => item.status === status).length;
   const sorted = appointments.filter(item => filter === 'All' || item.status === filter)
-    .filter(item => [item.patient_name, item.patient_email, item.department, item.doctor, item.reference_code].join(' ').toLowerCase().includes(search.toLowerCase()))
+    .filter(item => [item.patient_name, item.patient_email, item.patient_phone, item.department, item.doctor, item.reference_code].join(' ').toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => (a.appointment_date + a.appointment_time).localeCompare(b.appointment_date + b.appointment_time));
 
   const setStatus = async (item, status) => {
     setError('');
+    setSuccess('');
     setBusyId(item.id);
     try {
       const response = await apiFetch(`/api/v1/appointments/${item.id}/status`, {
@@ -426,25 +610,35 @@ export function AppointmentsWorkspace({ apiFetch }) {
     }
   };
 
+  const handleCreated = item => {
+    setAppointments(current => [item, ...current.filter(row => row.id !== item.id)]);
+    setBookingOpen(false);
+    setFilter('All');
+    setSearch('');
+    setSuccess('Appointment ' + item.reference_code + ' has been confirmed.');
+  };
+
   return <div className="hospital-ops-page">
-    <div className="hospital-ops-heading"><div><span className="hospital-eyebrow">RECEPTION WORKSPACE</span><h2>Appointment management</h2><p>Review patient requests, confirm visits and keep the appointment schedule up to date.</p></div><button className="hospital-primary-button" onClick={loadAppointments}><Activity size={16} /> Refresh</button></div>
+    <div className="hospital-ops-heading"><div><span className="hospital-eyebrow">RECEPTION WORKSPACE</span><h2>Appointment management</h2><p>Review online requests and book patients directly at the hospital.</p></div><div className="hospital-ops-heading-actions"><button className="hospital-secondary-button" onClick={loadAppointments}><Activity size={15} /> Refresh</button><button className="hospital-primary-button" onClick={() => { setError(''); setSuccess(''); setBookingOpen(true); }}><Plus size={16} /> New in-person booking</button></div></div>
     <div className="hospital-ops-stats">
       <div><span className="ops-stat-icon"><ClipboardList size={18} /></span><small>Total bookings</small><b>{appointments.length}</b></div>
       <div><span className="ops-stat-icon pending"><Clock3 size={18} /></span><small>Pending review</small><b>{count('Pending')}</b></div>
       <div><span className="ops-stat-icon confirmed"><CheckCircle2 size={18} /></span><small>Confirmed</small><b>{count('Confirmed')}</b></div>
       <div><span className="ops-stat-icon complete"><CalendarCheck size={18} /></span><small>Completed</small><b>{count('Completed')}</b></div>
     </div>
-    <section className="hospital-ops-panel"><div className="hospital-ops-toolbar"><div><h3>Appointment requests</h3><p>Live bookings stored in the hospital database</p></div><label className="hospital-ops-search"><Search size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search patient, reference, doctor or department" /></label></div>
+    <section className="hospital-ops-panel"><div className="hospital-ops-toolbar"><div><h3>Appointment requests</h3><p>Live bookings stored in the hospital database</p></div><label className="hospital-ops-search"><Search size={16} /><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search patient, phone, reference, doctor or department" /></label></div>
       <div className="hospital-ops-filters">{filters.map(item => <button key={item} className={filter === item ? 'active' : ''} onClick={() => setFilter(item)}>{item}<span>{item === 'All' ? appointments.length : count(item)}</span></button>)}</div>
       {error && <div className="hospital-form-error" role="alert">{error}</div>}
-      <div className="hospital-ops-table-wrap"><table className="hospital-ops-table"><thead><tr><th>Patient</th><th>Department & doctor</th><th>Appointment date</th><th>Visit type</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-        {sorted.map(item => <tr key={item.id}><td><div className="hospital-table-patient"><span className="hospital-avatar">{initials(item.patient_name)}</span><span><b>{item.patient_name}</b><small>{item.patient_email}</small><small>{item.reference_code}</small></span></div></td><td><b>{item.department}</b><small className="hospital-table-sub">{item.doctor}</small></td><td><b>{formatDate(item.appointment_date, { month: 'short', day: 'numeric', year: 'numeric' })}</b><small className="hospital-table-sub">{item.appointment_time}</small></td><td>{item.appointment_type}</td><td><span className={statusClass(item.status)}>{item.status}</span></td><td><div className="hospital-table-actions">
+      {success && <div className="reception-success-note" role="status"><CheckCircle2 size={17} /> {success}<button type="button" onClick={() => setSuccess('')} aria-label="Dismiss"><X size={15} /></button></div>}
+      <div className="hospital-ops-table-wrap"><table className="hospital-ops-table"><thead><tr><th>Patient</th><th>Department & doctor</th><th>Appointment date</th><th>Visit type</th><th>Source</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+        {sorted.map(item => <tr key={item.id}><td><div className="hospital-table-patient"><span className="hospital-avatar">{initials(item.patient_name)}</span><span><b>{item.patient_name}</b><small>{item.patient_phone || item.patient_email || 'No contact saved'}</small><small>{item.reference_code}</small></span></div></td><td><b>{item.department}</b><small className="hospital-table-sub">{item.doctor}</small></td><td><b>{formatDate(item.appointment_date, { month: 'short', day: 'numeric', year: 'numeric' })}</b><small className="hospital-table-sub">{item.appointment_time}</small></td><td>{item.appointment_type}</td><td><span className={'hospital-source-pill ' + (item.booking_source === 'in_person' ? 'in-person' : 'online')}>{item.booking_source === 'in_person' ? 'In-person' : 'Online'}</span>{item.created_by_name && <small className="hospital-table-sub">By {item.created_by_name}</small>}</td><td><span className={statusClass(item.status)}>{item.status}</span></td><td><div className="hospital-table-actions">
           {item.status === 'Pending' && <><button title="Confirm appointment" disabled={busyId === item.id} onClick={() => setStatus(item, 'Confirmed')}><Check size={15} /></button><button title="Cancel appointment" className="cancel" disabled={busyId === item.id} onClick={() => setStatus(item, 'Cancelled')}><X size={15} /></button></>}
           {item.status === 'Confirmed' && <><button title="Mark as completed" disabled={busyId === item.id} onClick={() => setStatus(item, 'Completed')}><CheckCircle2 size={15} /></button><button title="Cancel appointment" className="cancel" disabled={busyId === item.id} onClick={() => setStatus(item, 'Cancelled')}><X size={15} /></button></>}
           {item.status === 'Cancelled' && <button title="Reopen as pending" disabled={busyId === item.id} onClick={() => setStatus(item, 'Pending')}><ArrowRight size={15} /></button>}
         </div></td></tr>)}
       </tbody></table>{loading && <div className="hospital-ops-empty"><Activity size={24} /><b>Loading appointments…</b></div>}{!loading && !sorted.length && <div className="hospital-ops-empty"><CalendarDays size={26} /><b>No appointments found</b><span>Try changing the status filter or search term.</span></div>}</div>
     </section>
-    <div className="hospital-ops-note"><ShieldCheck size={17} /><span><b>Shared hospital records:</b> booking changes are saved to the central database and are visible to the patient and reception team.</span></div>
+    <div className="hospital-ops-note"><ShieldCheck size={17} /><span><b>Shared hospital records:</b> booking changes are saved to the central database and are visible to the patient and reception team. Each booking records whether it came from the online portal or the front desk.</span></div>
+    {bookingOpen && <ReceptionBookingDialog apiFetch={apiFetch} onClose={() => setBookingOpen(false)} onCreated={handleCreated} />}
   </div>;
 }
