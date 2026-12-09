@@ -378,6 +378,82 @@ export function PatientPortal({ patient: initialPatient, apiFetch, onSignOut, th
 }
 
 
+function ReceptionNav({ staff, onSignOut }) {
+  return (
+    <aside className="hospital-patient-sidebar reception-sidebar">
+      <HospitalBrand />
+      <div className="hospital-nav-caption">RECEPTION SPACE</div>
+      <nav className="hospital-patient-nav" aria-label="Reception navigation">
+        <button type="button" className="active" aria-current="page">
+          <ClipboardList size={18} />
+          <span>Appointment management</span>
+          <i />
+        </button>
+      </nav>
+      <div className="hospital-sidebar-help">
+        <span><ShieldCheck size={18} /></span>
+        <b>Front desk workspace</b>
+        <p>Review online requests, register walk-in patients and keep the clinic schedule up to date.</p>
+      </div>
+      <div className="hospital-sidebar-patient">
+        <span className="hospital-avatar">{initials(staff.full_name)}</span>
+        <span className="hospital-sidebar-patient-meta">
+          <b>{staff.full_name || 'Reception staff'}</b>
+          <small>Reception staff</small>
+        </span>
+        <button type="button" title="Sign out" aria-label="Sign out" onClick={onSignOut}>
+          <LogOut size={16} />
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+export function ReceptionPortal({ staff, apiFetch, onSignOut, theme, onSetTheme }) {
+  return (
+    <div className="hospital-patient-shell reception-shell">
+      <ReceptionNav staff={staff} onSignOut={onSignOut} />
+      <main className="hospital-patient-main reception-main">
+        <header className="hospital-patient-header">
+          <div>
+            <div className="hospital-eyebrow">CAREPOINT+ · RECEPTION</div>
+            <h1>Reception workspace</h1>
+            <p>Manage patient bookings and the daily clinic schedule.</p>
+          </div>
+          <div className="hospital-header-actions">
+            <span className="hospital-header-date">
+              <CalendarDays size={15} />
+              {formatDate(todayISO(), { weekday: 'short', month: 'short', day: 'numeric' })}
+            </span>
+            <div className="hospital-theme-options" role="group" aria-label="Choose appearance theme">
+              <button
+                type="button"
+                className={theme === 'classic' ? 'hospital-theme-option active' : 'hospital-theme-option'}
+                aria-pressed={theme === 'classic'}
+                onClick={() => onSetTheme('classic')}
+              >🌙 Classic</button>
+              <button
+                type="button"
+                className={theme === 'pink' ? 'hospital-theme-option active' : 'hospital-theme-option'}
+                aria-pressed={theme === 'pink'}
+                onClick={() => onSetTheme('pink')}
+              >🎀 Pink Bow</button>
+            </div>
+            <button className="hospital-mobile-signout" type="button" onClick={onSignOut} title="Sign out" aria-label="Sign out">
+              <LogOut size={17} />
+            </button>
+          </div>
+        </header>
+        <AppointmentsWorkspace apiFetch={apiFetch} />
+        <footer className="hospital-patient-footer">
+          <span>CAREPOINT+ · RECEPTION SERVICES</span>
+          <span>Use patient records only for authorised booking and scheduling tasks.</span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
 function ReceptionBookingDialog({ apiFetch, onClose, onCreated }) {
   const [catalog, setCatalog] = useState({ departments: [], time_slots: [] });
   const [catalogLoading, setCatalogLoading] = useState(true);
