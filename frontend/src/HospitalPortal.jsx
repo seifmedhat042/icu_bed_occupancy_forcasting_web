@@ -35,6 +35,20 @@ const formatDate = (value, options = { weekday: 'short', month: 'short', day: 'n
 const initials = (name = '') => name.split(' ').filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase() || 'P';
 const statusClass = (status = 'Pending') => 'hospital-status hospital-status-' + status.toLowerCase();
 
+function HospitalThemeDecorations() {
+  return (
+    <div className="pink-background-decorations" aria-hidden="true">
+      <span className="pink-decor pink-decor-1">🎀</span>
+      <span className="pink-decor pink-decor-2">🦆</span>
+      <span className="pink-decor pink-decor-3">🎀</span>
+      <span className="pink-decor pink-decor-4">🦆</span>
+      <span className="pink-decor pink-decor-5">🎀</span>
+      <span className="pink-decor pink-decor-6">🦆</span>
+      <span className="pink-decor pink-decor-7">♡</span>
+    </div>
+  );
+}
+
 function HospitalBrand({ compact = false }) {
   return <div className={'hospital-brand' + (compact ? ' hospital-brand-compact' : '')}>
     <span className="hospital-brand-mark"><Hospital size={21} /></span>
@@ -360,6 +374,7 @@ export function PatientPortal({ patient: initialPatient, apiFetch, onSignOut, th
   if (loadError) return <div className="error-screen"><div className="error-card"><div className="error-icon"><Hospital size={25} /></div><h1>Patient portal unavailable</h1><p>{loadError}</p><button className="primary-button" onClick={loadPortalData}><Activity size={16} /> Try again</button><button className="hospital-text-button" onClick={onSignOut}>Sign out</button></div></div>;
 
   return <div className="hospital-patient-shell">
+    <HospitalThemeDecorations />
     <PatientNav active={active} onChange={id => { setActive(id); setConfirmation(null); setReschedule(null); setActionError(''); }} onSignOut={onSignOut} patient={patient} />
     <main className="hospital-patient-main">
       <PatientHeader title={active === 'overview' ? 'Your care dashboard' : active === 'book' ? 'Book an appointment' : active === 'appointments' ? 'My appointments' : 'My profile'} subtitle={active === 'overview' ? 'A simple place to manage your hospital visits.' : active === 'book' ? 'Find the right specialist and reserve your visit.' : active === 'appointments' ? 'All your bookings, in one organised timeline.' : 'Your personal information and contact details.'} patient={patient} onSignOut={onSignOut} onProfile={() => setActive('profile')} theme={theme} onSetTheme={onSetTheme} />
@@ -412,6 +427,7 @@ function ReceptionNav({ staff, onSignOut }) {
 export function ReceptionPortal({ staff, apiFetch, onSignOut, theme, onSetTheme }) {
   return (
     <div className="hospital-patient-shell reception-shell">
+      <HospitalThemeDecorations />
       <ReceptionNav staff={staff} onSignOut={onSignOut} />
       <main className="hospital-patient-main reception-main">
         <header className="hospital-patient-header">
