@@ -616,3 +616,90 @@ def test_51_seeded_patient_demo_account_can_sign_in_and_open_patient_portal(clie
     assert profile.status_code == 200, profile.text
     assert profile.json()["profile"]["full_name"] == "Mariam Adel (Demo Patient)"
     assert client.get("/api/v1/dashboard").status_code == 403
+
+def test_52_reception_can_book_existing_and_new_patients_in_person(client):
+    existing = register_patient(client, "frontdesk.existing@example.com", "Front Desk Existing Patient")
+    assert client.get("/api/v1/reception/patients", params={"query": "Front Desk Existing"}).status_code == 403
+    assert client.post("/api/v1/reception/appointments", json={}).status_code == 403
+    client.post("/api/v1/auth/logout")
+
+    sign_in(client, "admin")
+    receptionist = client.post("/api/v1/admin/users", json={
+        "email": "frontdesk.staff@example.com",
+        "full_name": "Front Desk Staff",
+        "password": "FrontDesk@ICU2026!",
+        "role": "reception",
+    })
+    assert receptionist.status_code == 201, receptionist.text
+    client.post("/api/v1/auth/logout")
+    login = client.post("/api/v1/auth/login", json={
+        "email": "frontdesk.staff@example.com",
+        "password": "FrontDesk@ICU2026!",
+    })
+    assert login.status_code == 200, login.text
+
+    search = client.get("/api/v1/reception/patients", params={"query": "Front Desk Existing"})
+    assert search.status_code == 200, search.text
+    matches = search.json()["items"]
+    assert any(item["id"] == existing["id"] and item["phone"] == "+20 100 123 4567" for item in matches)
+
+    catalog = client.get("/api/v1/hospital/catalog")
+    assert catalog.status_code == 200, catalog.text
+    doctor = catalog.json()["departments"][0]["doctors"][0]
+    appointment_day = _next_clinic_day()
+    slots = client.get("/api/v1/hospital/availability", params={
+        "doctor_id": doctor["id"], "appointment_date": appointment_day.isoformat()
+    }).json()["available_slots"]
+    assert len(slots) >= 2
+
+    existing_booking = client.post("/api/v1/reception/appointments", json={
+        "patient_id": existing["id"],
+        "doctor_id": doctor["id"],
+        "appointment_date": appointment_day.isoformat(),
+        "appointment_time": slots[0],
+        "appointment_type": "Follow-up visit",
+        "reason": "Front desk booking for an existing patient",
+    })
+    assert existing_booking.status_code == 201, existing_booking.text
+    existing_item = existing_booking.json()
+    assert existing_item["status"] == "Confirmed"
+    assert existing_item["booking_source"] == "in_person"
+    assert existing_item["created_by_name"] == "Front Desk Staff"
+    assert existing_item["patient_id"] == existing["id"]
+
+    new_booking = client.post("/api/v1/reception/appointments", json={
+        "patient_full_name": "Front Desk Walk-in Patient",
+        "patient_phone": "+20 111 444 8899",
+        "patient_date_of_birth": "2001-03-12",
+        "patient_emergency_contact": "Family contact +20 100 555 0000",
+        "doctor_id": doctor["id"],
+        "appointment_date": appointment_day.isoformat(),
+        "appointment_time": slots[1],
+        "appointment_type": "In-person consultation",
+        "reason": "New patient registered at reception",
+    })
+    assert new_booking.status_code == 201, new_booking.text
+    new_item = new_booking.json()
+    assert new_item["patient_name"] == "Front Desk Walk-in Patient"
+    assert new_item["patient_email"] == ""
+    assert new_item["patient_phone"] == "+20 111 444 8899"
+    assert new_item["booking_source"] == "in_person"
+    assert new_item["status"] == "Confirmed"
+    assert new_item["created_by_name"] == "Front Desk Staff"
+
+    with SessionLocal() as db:
+        internal_patient = db.scalar(select(User).where(User.id == new_item["patient_id"]))
+        assert internal_patient is not None
+        assert internal_patient.login_enabled is False
+
+    duplicate = client.post("/api/v1/reception/appointments", json={
+        "patient_full_name": "Must Not Be Created",
+        "patient_phone": "+20 122 333 4455",
+        "doctor_id": doctor["id"],
+        "appointment_date": appointment_day.isoformat(),
+        "appointment_time": slots[1],
+        "appointment_type": "In-person consultation",
+    })
+    assert duplicate.status_code == 409
+    with SessionLocal() as db:
+        assert db.scalar(select(User.id).where(User.full_name == "Must Not Be Created")) is None
