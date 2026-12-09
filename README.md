@@ -58,9 +58,11 @@ The current deployment-ready package includes a Vercel FastAPI entry point (`ind
 
 ## 3. Database design and sample data
 
-The local database is included at:
+The local SQLite database is created at first setup at:
 
 `backend/data/icu_capacity_demo.db`
+
+The database file is intentionally not committed to Git. The Windows setup applies the current schema migrations and seeds this database from the CSV and model artifacts included in the repository. The database then remains on the laptop and stores its local demo users, patient records and appointments.
 
 The normalized schema contains ten related tables:
 
@@ -75,7 +77,7 @@ The normalized schema contains ten related tables:
 - `report_jobs`
 - `audit_logs`
 
-The supplied database is seeded with three demo users, one HHS Texas dataset, 1,376 Texas daily observations, four model/reference registry records, 274 held-out backtest predictions, sample forecast runs, a completed downloadable sample report, and notifications. The API reads the dashboard series, model results and forecast features from the database. The trained model itself is loaded from the included trusted `joblib` model artifact.
+During first setup, the seed step creates the demo accounts, loads the Texas ICU observations and held-out backtest records, and creates sample forecast/report history. The hospital-booking migration also creates the sample doctor catalogue. The API reads dashboard series, model results, forecast features, doctors and appointments from the local SQLite database. The trained forecasting model is loaded from the included trusted `joblib` model artifact.
 
 To recreate the database from the supplied CSV and model artifacts:
 
@@ -128,9 +130,11 @@ Prerequisites: Python 3.11–3.13, Node.js LTS, npm, and internet access for the
 
 1. Extract the ZIP into a normal folder, e.g. `C:\Projects\ICU_Capacity_Intelligence`.
 2. Open the extracted `ICU_Capacity_Intelligence` folder in VS Code.
-3. Double-click `setup_windows.bat` once. It creates `.venv`, installs backend and frontend packages, and checks/seeds the included local database without clearing existing demo data.
+3. Double-click `setup_windows.bat` once while the laptop is online. It creates `.venv`, installs backend and frontend packages, applies the current database migrations, and creates/seeds the local SQLite database without clearing existing demo data.
 4. Double-click `start_windows.bat`. It opens two command windows: one for FastAPI and one for Vite. **Keep both windows open.**
 5. Open `http://localhost:5173` and sign in with one of the demo accounts above.
+
+**Offline use:** after the first setup completes successfully, the laptop can be disconnected from the internet. Start the project with `start_windows.bat` and use it at `http://localhost:5173`. The local copy uses its own SQLite database; cloud/Neon production accounts, patient records and appointments are not automatically downloaded or synchronized.
 
 #### Open the site on a phone or another laptop on the same Wi-Fi
 
