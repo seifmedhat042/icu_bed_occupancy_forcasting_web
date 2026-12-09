@@ -1863,3 +1863,626 @@ h1, h2, h3, p { margin-top: 0; }
   .reception-shell .hospital-header-actions { flex-wrap: wrap; }
   .reception-shell .hospital-mobile-signout { display: grid; }
 }
+
+
+/* Unified ICU Insight theme for the patient and reception workspaces.
+   These screens now consume the same Classic/Pink tokens as the main dashboard. */
+.hospital-patient-shell {
+  --hp-bg: var(--bg);
+  --hp-card: var(--panel);
+  --hp-card-soft: var(--panel-2);
+  --hp-text: var(--text);
+  --hp-muted: var(--muted);
+  --hp-line: var(--line);
+  --hp-primary: var(--cyan);
+  --hp-primary-dark: var(--cyan);
+  --hp-primary-soft: rgba(73, 214, 207, .10);
+  --hp-shadow: 0 8px 27px rgba(0, 0, 0, .10);
+  --line: var(--hp-line);
+  --panel: var(--hp-card);
+  --panel-2: var(--hp-card-soft);
+  --panel-soft: var(--hp-card-soft);
+  --bg: var(--hp-bg);
+  --muted: var(--hp-muted);
+  --text: var(--hp-text);
+  --cyan: var(--hp-primary);
+  position: relative;
+  isolation: isolate;
+  color-scheme: dark;
+  background:
+    radial-gradient(ellipse at 65% -15%, rgba(32, 93, 125, .16), transparent 35%),
+    var(--hp-bg);
+  color: var(--hp-text);
+}
+.hospital-patient-sidebar {
+  z-index: 2;
+  background: rgba(7, 17, 31, .96);
+  border-right-color: var(--hp-line);
+  box-shadow: 10px 0 35px rgba(0, 0, 0, .12);
+}
+.hospital-patient-main {
+  position: relative;
+  z-index: 1;
+  color: var(--hp-text);
+}
+.hospital-brand-mark {
+  color: #061521;
+  background: linear-gradient(140deg, #3ad3cd, #4d9fcd 58%, #8477df);
+  box-shadow: 0 7px 24px rgba(51, 190, 198, .2);
+}
+.hospital-brand strong { color: #f3f7ff; }
+.hospital-brand strong span { color: var(--cyan); }
+.hospital-brand small,
+.hospital-nav-caption { color: #73869c; }
+.hospital-patient-nav button { color: #8d9db1; }
+.hospital-patient-nav button:hover { color: #eff7ff; background: rgba(255,255,255,.035); }
+.hospital-patient-nav button.active {
+  color: #eafefe;
+  background: linear-gradient(100deg, rgba(63, 206, 202, .14), rgba(84, 129, 173, .08));
+  border-color: rgba(73, 214, 207, .17);
+  box-shadow: inset 2px 0 #49d6cf;
+}
+.hospital-patient-nav button.active svg { color: #49d6cf; }
+.hospital-patient-nav button.active i { background: #49d6cf; box-shadow: 0 0 9px #49d6cf; }
+.hospital-sidebar-help {
+  background: linear-gradient(145deg, rgba(19, 45, 66, .68), rgba(13, 27, 44, .7));
+  border-color: rgba(140, 174, 207, .13);
+}
+.hospital-sidebar-help > span { color: var(--cyan); background: rgba(73, 214, 207, .10); }
+.hospital-sidebar-help b,
+.hospital-sidebar-patient-meta b { color: #e8f0fb; }
+.hospital-sidebar-help p,
+.hospital-sidebar-patient-meta small { color: #90a0b4; }
+.hospital-sidebar-help a { color: #8ce4dd; }
+.hospital-avatar {
+  color: #8ce4dd;
+  background: rgba(73, 214, 207, .12);
+}
+.hospital-sidebar-patient > button,
+.hospital-mobile-signout {
+  color: #b9c8d9;
+  background: rgba(255,255,255,.025);
+  border-color: var(--hp-line);
+}
+.hospital-sidebar-patient > button:hover,
+.hospital-mobile-signout:hover {
+  color: #ff9eaa;
+  border-color: rgba(239, 119, 132, .28);
+  background: rgba(239, 119, 132, .09);
+}
+.hospital-patient-header {
+  border-bottom-color: var(--hp-line);
+  background: rgba(7, 17, 31, .45);
+  backdrop-filter: blur(14px);
+}
+.hospital-eyebrow { color: var(--cyan); }
+.hospital-patient-header h1 { color: #f4f8ff; }
+.hospital-patient-header p,
+.hospital-header-date { color: #91a1b6; }
+.hospital-profile-chip {
+  color: var(--hp-text);
+  background: var(--hp-card);
+  border-color: var(--hp-line);
+}
+.hospital-profile-chip small,
+.hospital-profile-chip > svg { color: var(--hp-muted); }
+.hospital-theme-options {
+  border-color: var(--hp-line);
+  background: var(--hp-card);
+}
+.hospital-theme-option { color: var(--hp-muted); }
+.hospital-theme-option:hover { color: var(--hp-text); background: var(--hp-card-soft); }
+.hospital-theme-option.active {
+  color: #061521;
+  background: linear-gradient(105deg, #57ded5, #83dcd1 55%, #a9b4ed);
+  box-shadow: 0 4px 14px rgba(58, 194, 193, .15);
+}
+.hospital-welcome-banner {
+  background: linear-gradient(120deg, #10263a 0%, #123d4b 58%, #17424a 100%);
+  border: 1px solid rgba(73, 214, 207, .18);
+  box-shadow: 0 13px 32px rgba(0, 0, 0, .15);
+}
+.hospital-welcome-copy .hospital-primary-button {
+  color: #061521;
+  background: linear-gradient(105deg, #57ded5, #83dcd1 55%, #a9b4ed);
+  box-shadow: 0 7px 22px rgba(58, 194, 193, .15);
+}
+.hospital-welcome-art > i { color: #269e9b; }
+.hospital-patient-stat,
+.hospital-appointment-card,
+.hospital-booking-form,
+.hospital-profile-form,
+.hospital-reschedule-panel,
+.hospital-empty-state {
+  background: linear-gradient(145deg, rgba(15, 30, 48, .98), rgba(11, 24, 40, .98));
+  border-color: var(--hp-line);
+  box-shadow: var(--hp-shadow);
+}
+.hospital-patient-stat .stat-icon.mint { color: #49d6cf; background: rgba(73,214,207,.11); }
+.hospital-patient-stat .stat-icon.lavender { color: #a89bff; background: rgba(168,155,255,.11); }
+.hospital-patient-stat .stat-icon.peach { color: #efb35d; background: rgba(239,179,93,.11); }
+.hospital-patient-stat b,
+.hospital-section-heading h2,
+.hospital-booking-intro h2,
+.hospital-appointment-info h3,
+.hospital-form-section-title b,
+.hospital-empty-state h3,
+.hospital-profile-cover b,
+.hospital-reschedule-panel b { color: #eaf2fc; }
+.hospital-patient-stat small,
+.hospital-booking-intro p,
+.hospital-appointment-info p,
+.hospital-appointment-meta,
+.hospital-form-section-title small,
+.hospital-booking-form label,
+.hospital-profile-fields label,
+.hospital-empty-state p,
+.hospital-profile-cover small,
+.hospital-reschedule-panel small { color: #879bb0; }
+.hospital-appointment-date,
+.hospital-department-tag,
+.hospital-form-section-title > span,
+.hospital-empty-state > span {
+  color: #8ce4dd;
+  background: rgba(73, 214, 207, .11);
+}
+.hospital-appointment-card { box-shadow: 0 8px 24px rgba(0,0,0,.10); }
+.hospital-appointment-date { border: 1px solid rgba(73,214,207,.14); }
+.hospital-status-pending { color: #efc27f; background: rgba(239,179,93,.12); }
+.hospital-status-confirmed { color: #83dfbd; background: rgba(78,216,163,.12); }
+.hospital-status-completed { color: #b4c1d0; background: rgba(130,145,167,.13); }
+.hospital-status-cancelled { color: #ff9da8; background: rgba(245,99,99,.12); }
+.hospital-link-button,
+.hospital-text-button { color: #73ded6; }
+.hospital-text-button.danger { color: #ff929e; }
+.hospital-care-note,
+.hospital-profile-security {
+  color: #8ce4dd;
+  background: rgba(73,214,207,.07);
+  border-color: rgba(73,214,207,.17);
+}
+.hospital-care-note p,
+.hospital-profile-security p { color: #90a4b9; }
+.hospital-care-note button { color: #73ded6; }
+.hospital-booking-form select,
+.hospital-booking-form input,
+.hospital-booking-form textarea,
+.hospital-profile-fields input,
+.hospital-reschedule-panel input,
+.hospital-reschedule-panel select {
+  color: #eaf2ff;
+  background: #091726;
+  border-color: rgba(155,180,210,.17);
+  color-scheme: dark;
+}
+.hospital-booking-form select:focus,
+.hospital-booking-form input:focus,
+.hospital-booking-form textarea:focus,
+.hospital-profile-fields input:focus,
+.hospital-reschedule-panel input:focus,
+.hospital-reschedule-panel select:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(73,214,207,.12);
+}
+.hospital-form-error {
+  color: #ffad9e;
+  background: rgba(245, 99, 99, .09);
+  border-color: rgba(245, 99, 99, .22);
+}
+.hospital-booking-aside { background: linear-gradient(155deg, #10263a, #174a53); }
+.hospital-booking-aside .hospital-eyebrow { color: rgba(255,255,255,.7); }
+.hospital-filter-tabs button {
+  color: var(--hp-muted);
+  background: var(--hp-card);
+  border-color: var(--hp-line);
+}
+.hospital-filter-tabs button.active {
+  color: var(--cyan);
+  background: rgba(73,214,207,.10);
+  border-color: rgba(73,214,207,.24);
+}
+.hospital-profile-cover { background: var(--hp-card-soft); border-color: var(--hp-line); }
+.hospital-profile-large-avatar { border-color: var(--hp-card); }
+.hospital-profile-verified { color: #8ce4dd; background: rgba(73,214,207,.11); }
+.hospital-profile-form-footer { border-color: var(--hp-line); }
+.hospital-saved-note { color: #83dfbd; }
+.hospital-icon-button { color: var(--hp-muted); border-color: var(--hp-line); }
+.hospital-icon-button:hover { color: var(--hp-text); background: var(--hp-card-soft); }
+.hospital-patient-footer { color: #71859b; }
+.hospital-theme-toggle { color: var(--hp-muted); background: var(--hp-card); border-color: var(--hp-line); }
+.hospital-confirmation-banner {
+  color: #83dfbd;
+  background: rgba(78,216,163,.09);
+  border-color: rgba(78,216,163,.22);
+}
+.hospital-confirmation-banner span { color: #91b8a9; }
+.hospital-confirmation-banner button { color: #83dfbd; }
+.hospital-ops-heading h2,
+.hospital-ops-toolbar h3,
+.hospital-ops-table td,
+.hospital-ops-empty b { color: var(--hp-text); }
+.hospital-ops-heading p,
+.hospital-ops-toolbar p,
+.hospital-ops-stats small,
+.hospital-ops-table th,
+.hospital-table-patient small,
+.hospital-table-sub,
+.hospital-ops-empty { color: var(--hp-muted); }
+.hospital-ops-stats > div,
+.hospital-ops-panel {
+  background: linear-gradient(145deg, rgba(15, 30, 48, .98), rgba(11, 24, 40, .98));
+  border-color: var(--hp-line);
+}
+.hospital-ops-stats b { color: var(--hp-text); }
+.hospital-ops-search {
+  color: var(--hp-muted);
+  background: #091726;
+  border-color: var(--hp-line);
+}
+.hospital-ops-search input { color: var(--hp-text); background: transparent; }
+.hospital-ops-filters button {
+  color: var(--hp-muted);
+  background: #091726;
+  border-color: var(--hp-line);
+}
+.hospital-ops-filters button.active {
+  color: var(--cyan);
+  background: rgba(73,214,207,.10);
+  border-color: rgba(73,214,207,.25);
+}
+.hospital-ops-table th,
+.hospital-ops-table td { border-color: var(--hp-line); }
+.hospital-table-actions button {
+  color: var(--cyan);
+  background: rgba(73,214,207,.08);
+  border-color: rgba(73,214,207,.2);
+}
+.hospital-ops-note {
+  color: #efc27f;
+  background: rgba(239,179,93,.07);
+  border-color: rgba(239,179,93,.18);
+}
+.hospital-ops-note span { color: var(--hp-muted); }
+.hospital-ops-note b { color: #efc27f; }
+
+/* Reception booking dialog inherits the same shared theme tokens. */
+.reception-booking-dialog {
+  color: var(--hp-text);
+  background: var(--hp-card);
+  border-color: var(--hp-line);
+}
+.reception-booking-header {
+  background: var(--hp-card);
+  border-color: var(--hp-line);
+}
+.reception-booking-header h2,
+.reception-booking-section-title b,
+.reception-patient-results b,
+.reception-selected-patient b { color: var(--hp-text); }
+.reception-booking-header p,
+.reception-booking-section-title small,
+.reception-patient-results small,
+.reception-selected-patient small,
+.reception-helper,
+.reception-catalog-loading { color: var(--hp-muted); }
+.reception-booking-tabs,
+.reception-field input,
+.reception-field select,
+.reception-field textarea,
+.reception-patient-results button,
+.reception-selected-patient > button {
+  color: var(--hp-text);
+  background: var(--hp-bg);
+  border-color: var(--hp-line);
+}
+.reception-booking-tabs button { color: var(--hp-muted); }
+.reception-booking-tabs button.active {
+  color: var(--hp-text);
+  background: var(--hp-card);
+}
+.reception-field { color: var(--hp-muted); }
+.reception-selected-patient {
+  background: rgba(73,214,207,.08);
+  border-color: rgba(73,214,207,.24);
+}
+.reception-no-login-note,
+.reception-availability-note {
+  color: var(--hp-muted);
+  background: rgba(73,214,207,.07);
+}
+.reception-booking-footer > span { color: var(--hp-muted); }
+.reception-shell .hospital-mobile-signout { display: none; }
+
+/* Pink Bow variant, matching the main app's soft-pink surfaces and typography. */
+:root[data-theme="pink"] .hospital-patient-shell {
+  --hp-bg: #fff7fb;
+  --hp-card: #ffffff;
+  --hp-card-soft: #fff5f9;
+  --hp-text: #62445a;
+  --hp-muted: #92798a;
+  --hp-line: var(--pink-border);
+  --hp-primary: #d96f9e;
+  --hp-primary-dark: #a94f78;
+  --hp-primary-soft: rgba(232, 121, 168, .11);
+  --hp-shadow: 0 8px 27px rgba(114, 62, 88, .055);
+  --line: var(--hp-line);
+  --panel: var(--hp-card);
+  --panel-2: var(--hp-card-soft);
+  --panel-soft: var(--hp-card-soft);
+  --bg: var(--hp-bg);
+  --muted: var(--hp-muted);
+  --text: var(--hp-text);
+  --cyan: var(--hp-primary);
+  color-scheme: light;
+  background:
+    radial-gradient(ellipse at 60% -15%, rgba(232, 121, 168, .14), transparent 35%),
+    var(--hp-bg);
+}
+:root[data-theme="pink"] .hospital-patient-sidebar {
+  background: rgba(255, 250, 253, .97);
+  border-right-color: var(--pink-border);
+  box-shadow: 10px 0 35px rgba(111, 66, 90, .055);
+}
+:root[data-theme="pink"] .hospital-brand-mark {
+  color: #743d5b;
+  background: linear-gradient(140deg, #ffd0e2, #f3a3c5 58%, #d8b9ee);
+  box-shadow: 0 7px 24px rgba(219, 116, 160, .13);
+}
+:root[data-theme="pink"] .hospital-brand strong { color: #59364c; }
+:root[data-theme="pink"] .hospital-brand strong span,
+:root[data-theme="pink"] .hospital-eyebrow { color: #d96f9e; }
+:root[data-theme="pink"] .hospital-brand small,
+:root[data-theme="pink"] .hospital-nav-caption { color: #a18194; }
+:root[data-theme="pink"] .hospital-patient-nav button { color: #856b7c; }
+:root[data-theme="pink"] .hospital-patient-nav button:hover { color: #633e55; background: rgba(241,174,203,.15); }
+:root[data-theme="pink"] .hospital-patient-nav button.active {
+  color: #713b58;
+  background: linear-gradient(100deg, rgba(246,178,207,.34), rgba(220,195,239,.2));
+  border-color: rgba(220,135,172,.28);
+  box-shadow: inset 2px 0 #e879a8;
+}
+:root[data-theme="pink"] .hospital-patient-nav button.active svg { color: #d96f9e; }
+:root[data-theme="pink"] .hospital-patient-nav button.active i { background: #e879a8; }
+:root[data-theme="pink"] .hospital-sidebar-help {
+  background: linear-gradient(145deg, #fff0f6, #fffafd);
+  border-color: var(--pink-border);
+}
+:root[data-theme="pink"] .hospital-sidebar-help b,
+:root[data-theme="pink"] .hospital-sidebar-patient-meta b { color: #633e55; }
+:root[data-theme="pink"] .hospital-sidebar-help p,
+:root[data-theme="pink"] .hospital-sidebar-patient-meta small { color: #94798a; }
+:root[data-theme="pink"] .hospital-sidebar-help a { color: #a94f78; }
+:root[data-theme="pink"] .hospital-avatar {
+  color: #a94f78;
+  background: #fbd7e7;
+}
+:root[data-theme="pink"] .hospital-patient-header {
+  background: rgba(255,250,253,.91);
+  border-color: var(--pink-border);
+  box-shadow: 0 4px 20px rgba(114,62,88,.025);
+}
+:root[data-theme="pink"] .hospital-patient-header h1 { color: #55364b; }
+:root[data-theme="pink"] .hospital-patient-header p,
+:root[data-theme="pink"] .hospital-header-date { color: #92798a; }
+:root[data-theme="pink"] .hospital-profile-chip,
+:root[data-theme="pink"] .hospital-theme-options {
+  color: #62445a;
+  background: #ffffff;
+  border-color: var(--pink-border);
+}
+:root[data-theme="pink"] .hospital-theme-option { color: #92798a; }
+:root[data-theme="pink"] .hospital-theme-option:hover { color: #62445a; background: #fff0f6; }
+:root[data-theme="pink"] .hospital-theme-option.active {
+  color: #64364e;
+  background: linear-gradient(105deg, #ffc1da, #f49fc2 58%, #dfc2ee);
+  box-shadow: 0 7px 22px rgba(219,116,160,.14);
+}
+:root[data-theme="pink"] .hospital-welcome-banner {
+  background: linear-gradient(115deg, #ffeaf3 0%, #f9e8f4 50%, #f0e9fb 100%);
+  border-color: var(--pink-border);
+  box-shadow: 0 13px 27px rgba(114,62,88,.055);
+}
+:root[data-theme="pink"] .hospital-welcome-copy h2 { color: #55364b; }
+:root[data-theme="pink"] .hospital-welcome-kicker { color: #bd6791; }
+:root[data-theme="pink"] .hospital-welcome-copy p { color: #806277; }
+:root[data-theme="pink"] .hospital-welcome-copy .hospital-primary-button {
+  color: #64364e;
+  background: linear-gradient(105deg, #ffc1da, #f49fc2 58%, #dfc2ee);
+  box-shadow: 0 7px 22px rgba(219,116,160,.14);
+}
+:root[data-theme="pink"] .hospital-welcome-art { color: rgba(169,79,120,.72); }
+:root[data-theme="pink"] .hospital-welcome-art > span {
+  background: rgba(255,255,255,.55);
+  border-color: rgba(203,127,162,.25);
+}
+:root[data-theme="pink"] .hospital-welcome-art > i { color: #d96f9e; }
+:root[data-theme="pink"] .hospital-patient-stat,
+:root[data-theme="pink"] .hospital-appointment-card,
+:root[data-theme="pink"] .hospital-booking-form,
+:root[data-theme="pink"] .hospital-profile-form,
+:root[data-theme="pink"] .hospital-reschedule-panel,
+:root[data-theme="pink"] .hospital-empty-state,
+:root[data-theme="pink"] .hospital-ops-stats > div,
+:root[data-theme="pink"] .hospital-ops-panel {
+  background: linear-gradient(145deg, #ffffff, #fffafd);
+  border-color: var(--pink-border);
+  box-shadow: 0 8px 27px rgba(114,62,88,.055);
+}
+:root[data-theme="pink"] .hospital-patient-stat b,
+:root[data-theme="pink"] .hospital-section-heading h2,
+:root[data-theme="pink"] .hospital-booking-intro h2,
+:root[data-theme="pink"] .hospital-appointment-info h3,
+:root[data-theme="pink"] .hospital-form-section-title b,
+:root[data-theme="pink"] .hospital-empty-state h3,
+:root[data-theme="pink"] .hospital-profile-cover b,
+:root[data-theme="pink"] .hospital-reschedule-panel b { color: #55364b; }
+:root[data-theme="pink"] .hospital-patient-stat small,
+:root[data-theme="pink"] .hospital-booking-intro p,
+:root[data-theme="pink"] .hospital-appointment-info p,
+:root[data-theme="pink"] .hospital-appointment-meta,
+:root[data-theme="pink"] .hospital-form-section-title small,
+:root[data-theme="pink"] .hospital-booking-form label,
+:root[data-theme="pink"] .hospital-profile-fields label,
+:root[data-theme="pink"] .hospital-empty-state p,
+:root[data-theme="pink"] .hospital-profile-cover small,
+:root[data-theme="pink"] .hospital-reschedule-panel small { color: #92798a; }
+:root[data-theme="pink"] .hospital-appointment-date,
+:root[data-theme="pink"] .hospital-department-tag,
+:root[data-theme="pink"] .hospital-form-section-title > span,
+:root[data-theme="pink"] .hospital-empty-state > span {
+  color: #a94f78;
+  background: rgba(249,203,222,.34);
+  border-color: rgba(218,129,168,.24);
+}
+:root[data-theme="pink"] .hospital-patient-stat .stat-icon.mint { color: #d96f9e; background: #fbe5ef; }
+:root[data-theme="pink"] .hospital-patient-stat .stat-icon.lavender { color: #a985c4; background: #f4edf9; }
+:root[data-theme="pink"] .hospital-patient-stat .stat-icon.peach { color: #bd875e; background: #fff3e7; }
+:root[data-theme="pink"] .hospital-status-pending { color: #98693b; background: #fff3df; }
+:root[data-theme="pink"] .hospital-status-confirmed { color: #397b65; background: #e8f6ef; }
+:root[data-theme="pink"] .hospital-status-completed { color: #806277; background: #f0e9ef; }
+:root[data-theme="pink"] .hospital-status-cancelled { color: #a44d59; background: #ffedf0; }
+:root[data-theme="pink"] .hospital-link-button,
+:root[data-theme="pink"] .hospital-text-button { color: #a94f78; }
+:root[data-theme="pink"] .hospital-text-button.danger { color: #b65364; }
+:root[data-theme="pink"] .hospital-care-note,
+:root[data-theme="pink"] .hospital-profile-security {
+  color: #a05278;
+  background: #fff0f6;
+  border-color: var(--pink-border);
+}
+:root[data-theme="pink"] .hospital-care-note p,
+:root[data-theme="pink"] .hospital-profile-security p { color: #92798a; }
+:root[data-theme="pink"] .hospital-care-note button { color: #a94f78; }
+:root[data-theme="pink"] .hospital-booking-form select,
+:root[data-theme="pink"] .hospital-booking-form input,
+:root[data-theme="pink"] .hospital-booking-form textarea,
+:root[data-theme="pink"] .hospital-profile-fields input,
+:root[data-theme="pink"] .hospital-reschedule-panel input,
+:root[data-theme="pink"] .hospital-reschedule-panel select {
+  color: #62445a;
+  background: #fffafd;
+  border-color: rgba(197,122,157,.25);
+  color-scheme: light;
+}
+:root[data-theme="pink"] .hospital-form-error {
+  color: #a44d59;
+  background: #fff0f1;
+  border-color: #f2d0d4;
+}
+:root[data-theme="pink"] .hospital-booking-aside { background: linear-gradient(155deg, #68425f, #a94f7e); }
+:root[data-theme="pink"] .hospital-filter-tabs button {
+  color: #92798a;
+  background: #ffffff;
+  border-color: var(--pink-border);
+}
+:root[data-theme="pink"] .hospital-filter-tabs button.active {
+  color: #a94f78;
+  background: #fff0f6;
+  border-color: rgba(218,129,168,.28);
+}
+:root[data-theme="pink"] .hospital-profile-cover { background: #fff5f9; border-color: var(--pink-border); }
+:root[data-theme="pink"] .hospital-profile-large-avatar { border-color: #ffffff; }
+:root[data-theme="pink"] .hospital-profile-verified { color: #a94f78; background: #fff0f6; }
+:root[data-theme="pink"] .hospital-profile-form-footer { border-color: var(--pink-border); }
+:root[data-theme="pink"] .hospital-saved-note { color: #397b65; }
+:root[data-theme="pink"] .hospital-patient-footer { color: #a18798; }
+:root[data-theme="pink"] .hospital-theme-toggle {
+  color: #8b4d6c;
+  background: #fff0f6;
+  border-color: rgba(218,129,168,.28);
+}
+:root[data-theme="pink"] .hospital-confirmation-banner {
+  color: #397b65;
+  background: #edf8f1;
+  border-color: #cfe9d8;
+}
+:root[data-theme="pink"] .hospital-confirmation-banner span { color: #6f907f; }
+:root[data-theme="pink"] .hospital-confirmation-banner button { color: #397b65; }
+:root[data-theme="pink"] .hospital-ops-heading h2,
+:root[data-theme="pink"] .hospital-ops-toolbar h3,
+:root[data-theme="pink"] .hospital-ops-table td,
+:root[data-theme="pink"] .hospital-ops-empty b { color: #55364b; }
+:root[data-theme="pink"] .hospital-ops-heading p,
+:root[data-theme="pink"] .hospital-ops-toolbar p,
+:root[data-theme="pink"] .hospital-ops-stats small,
+:root[data-theme="pink"] .hospital-ops-table th,
+:root[data-theme="pink"] .hospital-table-patient small,
+:root[data-theme="pink"] .hospital-table-sub,
+:root[data-theme="pink"] .hospital-ops-empty { color: #92798a; }
+:root[data-theme="pink"] .hospital-ops-search,
+:root[data-theme="pink"] .hospital-ops-filters button {
+  color: #92798a;
+  background: #fffafd;
+  border-color: var(--pink-border);
+}
+:root[data-theme="pink"] .hospital-ops-search input { color: #62445a; }
+:root[data-theme="pink"] .hospital-ops-filters button.active {
+  color: #a94f78;
+  background: #fff0f6;
+  border-color: rgba(218,129,168,.28);
+}
+:root[data-theme="pink"] .hospital-ops-table th,
+:root[data-theme="pink"] .hospital-ops-table td { border-color: var(--pink-border); }
+:root[data-theme="pink"] .hospital-table-actions button {
+  color: #a94f78;
+  background: rgba(249,203,222,.34);
+  border-color: rgba(218,129,168,.24);
+}
+:root[data-theme="pink"] .hospital-ops-note {
+  color: #98693b;
+  background: #fff8ed;
+  border-color: #f0dfc8;
+}
+:root[data-theme="pink"] .hospital-ops-note span { color: #92798a; }
+:root[data-theme="pink"] .hospital-ops-note b { color: #8e6948; }
+:root[data-theme="pink"] .reception-booking-dialog {
+  color: #62445a;
+  background: #ffffff;
+  border-color: var(--pink-border);
+  box-shadow: 0 24px 90px rgba(126,74,102,.13);
+}
+:root[data-theme="pink"] .reception-booking-header {
+  background: #ffffff;
+  border-color: var(--pink-border);
+}
+:root[data-theme="pink"] .reception-booking-header h2,
+:root[data-theme="pink"] .reception-booking-section-title b,
+:root[data-theme="pink"] .reception-patient-results b,
+:root[data-theme="pink"] .reception-selected-patient b { color: #55364b; }
+:root[data-theme="pink"] .reception-booking-header p,
+:root[data-theme="pink"] .reception-booking-section-title small,
+:root[data-theme="pink"] .reception-patient-results small,
+:root[data-theme="pink"] .reception-selected-patient small,
+:root[data-theme="pink"] .reception-helper,
+:root[data-theme="pink"] .reception-catalog-loading,
+:root[data-theme="pink"] .reception-field { color: #92798a; }
+:root[data-theme="pink"] .reception-booking-tabs,
+:root[data-theme="pink"] .reception-field input,
+:root[data-theme="pink"] .reception-field select,
+:root[data-theme="pink"] .reception-field textarea,
+:root[data-theme="pink"] .reception-patient-results button,
+:root[data-theme="pink"] .reception-selected-patient > button {
+  color: #62445a;
+  background: #fffafd;
+  border-color: var(--pink-border);
+}
+:root[data-theme="pink"] .reception-booking-tabs button { color: #92798a; }
+:root[data-theme="pink"] .reception-booking-tabs button.active {
+  color: #a94f78;
+  background: #fff0f6;
+}
+:root[data-theme="pink"] .reception-selected-patient {
+  background: #fff0f6;
+  border-color: rgba(218,129,168,.28);
+}
+:root[data-theme="pink"] .reception-no-login-note,
+:root[data-theme="pink"] .reception-availability-note {
+  color: #92798a;
+  background: #fff5f9;
+}
+:root[data-theme="pink"] .reception-booking-footer > span { color: #92798a; }
+:root[data-theme="pink"] .reception-sidebar .hospital-sidebar-patient > button {
+  color: #8b4d6c;
+  background: rgba(255,224,238,.68);
+  border-color: rgba(218,129,168,.28);
+}
