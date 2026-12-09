@@ -1820,3 +1820,5 @@ h1, h2, h3, p { margin-top: 0; }
   .reception-booking-footer > div { width: 100%; }
   .reception-booking-footer > div button { flex: 1; }
 }
+.demo-green span { color: #7ce0b1; }
+:root[data-theme="pink"] .demo-green span { color: #548b70; }
