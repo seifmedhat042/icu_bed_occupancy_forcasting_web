@@ -1,6 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+
+rem Keep local development isolated from the production Neon database.
+set "DATABASE_URL=sqlite:///backend/data/icu_capacity_demo.db"
+set "COOKIE_SECURE=false"
 if not exist ".venv\Scripts\python.exe" (
   echo Run setup_windows.bat first.
   pause
