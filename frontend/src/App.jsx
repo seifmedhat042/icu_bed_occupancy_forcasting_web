@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import LoginScreen from './LoginScreen.jsx';
 import WorkspacePage from './WorkspacePage.jsx';
-import { AppointmentsWorkspace, PatientPortal } from './HospitalPortal.jsx';
+import { AppointmentsWorkspace, PatientPortal, ReceptionPortal } from './HospitalPortal.jsx';
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend,
   Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis
@@ -251,10 +251,15 @@ function App() {
     return <PatientPortal patient={authUser} apiFetch={apiFetch} onSignOut={signOut} theme={theme} onSetTheme={setTheme} />;
   }
   if (authUser.role === 'reception') {
-    return <div className="hospital-patient-shell"><main className="hospital-patient-main">
-      <header className="hospital-patient-header"><div><div className="hospital-eyebrow">CAREPOINT+ · RECEPTION</div><h1>Reception workspace</h1><p>Manage patient bookings and the daily clinic schedule.</p></div><div className="hospital-header-actions"><button className="hospital-theme-toggle" onClick={toggleTheme}>{theme === 'pink' ? '🌙 Classic theme' : '🎀 Pink theme'}</button><button className="hospital-mobile-signout" onClick={signOut} title="Sign out"><LogOut size={17} /></button></div></header>
-      <AppointmentsWorkspace apiFetch={apiFetch} />
-    </main></div>;
+    return (
+      <ReceptionPortal
+        staff={authUser}
+        apiFetch={apiFetch}
+        onSignOut={signOut}
+        theme={theme}
+        onSetTheme={setTheme}
+      />
+    );
   }
   if (loading) {
     return <div className="loading-screen"><div className="loader-mark"><Activity size={28} /></div><div className="loading-title">ICU Capacity Intelligence</div><div className="loading-sub">Loading the Texas historical series and trained model…</div><div className="loading-track"><span /></div></div>;
