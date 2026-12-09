@@ -1868,14 +1868,14 @@ h1, h2, h3, p { margin-top: 0; }
 /* Unified ICU Insight theme for the patient and reception workspaces.
    These screens now consume the same Classic/Pink tokens as the main dashboard. */
 .hospital-patient-shell {
-  --hp-bg: var(--bg);
-  --hp-card: var(--panel);
-  --hp-card-soft: var(--panel-2);
-  --hp-text: var(--text);
-  --hp-muted: var(--muted);
-  --hp-line: var(--line);
-  --hp-primary: var(--cyan);
-  --hp-primary-dark: var(--cyan);
+  --hp-bg: #07111f;
+  --hp-card: #0d1a2b;
+  --hp-card-soft: #101f32;
+  --hp-text: #edf4fc;
+  --hp-muted: #8291a7;
+  --hp-line: rgba(155, 180, 210, .12);
+  --hp-primary: #49d6cf;
+  --hp-primary-dark: #49d6cf;
   --hp-primary-soft: rgba(73, 214, 207, .10);
   --hp-shadow: 0 8px 27px rgba(0, 0, 0, .10);
   --line: var(--hp-line);
@@ -2192,6 +2192,9 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .reception-booking-footer > span { color: var(--hp-muted); }
 .reception-shell .hospital-mobile-signout { display: none; }
+@media (max-width: 760px) {
+  .reception-shell .hospital-mobile-signout { display: grid; }
+}
 
 /* Pink Bow variant, matching the main app's soft-pink surfaces and typography. */
 :root[data-theme="pink"] .hospital-patient-shell {
