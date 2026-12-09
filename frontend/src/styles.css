@@ -1824,3 +1824,42 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .demo-green span { color: #7ce0b1; }
 :root[data-theme="pink"] .demo-green span { color: #548b70; }
+
+
+/* Reception workspace: restore the shared left navigation and keep every surface
+   readable on the light CarePoint canvas in both appearance modes. */
+.hospital-patient-shell.reception-shell .hospital-ops-page {
+  --line: var(--hp-line);
+  --panel: var(--hp-card);
+  --panel-2: var(--hp-card-soft);
+  --panel-soft: var(--hp-card-soft);
+  --bg: var(--hp-bg);
+  --muted: var(--hp-muted);
+  --text: var(--hp-text);
+  --cyan: var(--hp-primary);
+  color: var(--hp-text);
+}
+.reception-sidebar .hospital-sidebar-patient > button {
+  color: #a44d59;
+  background: #fff0f1;
+  border-color: #f2d0d4;
+  cursor: pointer;
+}
+.reception-sidebar .hospital-sidebar-patient > button:hover {
+  color: #8f3443;
+  background: #ffe4e7;
+  border-color: #eabac1;
+}
+.reception-shell .hospital-ops-note {
+  color: #896b48;
+  background: #fff8ed;
+  border-color: #f0dfc8;
+}
+.reception-shell .hospital-ops-note span { color: var(--hp-muted); }
+.reception-shell .hospital-ops-note b { color: #8e6948; }
+.reception-main { min-width: 0; }
+@media (max-width: 760px) {
+  .reception-sidebar .hospital-sidebar-patient { display: none; }
+  .reception-shell .hospital-header-actions { flex-wrap: wrap; }
+  .reception-shell .hospital-mobile-signout { display: grid; }
+}
