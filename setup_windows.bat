@@ -2,6 +2,10 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
+rem Always use the laptop-local SQLite database for Windows setup.
+set "DATABASE_URL=sqlite:///backend/data/icu_capacity_demo.db"
+set "COOKIE_SECURE=false"
+
 echo ============================================================
 echo ICU CAPACITY INTELLIGENCE - FIRST TIME SETUP
 echo ============================================================
@@ -73,7 +77,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [6/6] Checking the bundled demo database...
+echo [6/6] Creating and seeding the local SQLite demo database...
 ".venv\Scripts\python.exe" -m backend.seed_database
 if errorlevel 1 (
   echo ERROR: Database setup failed. Confirm backend\data and backend\artifacts exist.
@@ -83,7 +87,7 @@ if errorlevel 1 (
 
 echo.
 echo SETUP COMPLETE.
-echo The bundled SQLite database contains sample data and demo accounts.
+echo The local SQLite database is ready with sample data and demo accounts.
 echo Next: double-click start_windows.bat.
 echo.
 pause
